@@ -1,27 +1,39 @@
 
 import streamlit as st
-import cv2
 import numpy as np
 import pandas as pd
-import re
 import random
+import re
+import sys
 import urllib.request
 from pathlib import Path
 from collections import Counter
 
-# Optional NLP library
-from nltk.stem import PorterStemmer
+# ============================================================
+# SAFE OPENCV IMPORT
+# ============================================================
+
+try:
+    import cv2
+    OPENCV_AVAILABLE = True
+    OPENCV_ERROR = None
+
+except Exception as error:
+    OPENCV_AVAILABLE = False
+    OPENCV_ERROR = str(error)
+
 
 # ============================================================
 # PAGE CONFIGURATION
 # ============================================================
 
 st.set_page_config(
-    page_title="CBSE Class 12 AI Lab",
+    page_title="CBSE Class 12 AI Exploration Lab",
     page_icon="🤖",
     layout="wide",
     initial_sidebar_state="expanded"
 )
+
 
 # ============================================================
 # CUSTOM CSS
@@ -53,7 +65,7 @@ html, body, [class*="css"] {
 }
 
 .hero h1 {
-    font-size: 38px;
+    font-size: 36px;
     font-weight: 800;
     color: white;
 }
@@ -84,12 +96,6 @@ html, body, [class*="css"] {
     border: 1px solid #e5e7eb;
 }
 
-.metric-value {
-    font-size: 28px;
-    font-weight: 800;
-    color: #4338ca;
-}
-
 div.stButton > button {
     border-radius: 10px;
     font-weight: 600;
@@ -110,13 +116,6 @@ div.stButton > button:hover {
 [data-testid="stSidebar"] * {
     color: #f9fafb;
 }
-
-div[data-testid="stMetric"] {
-    background: white;
-    padding: 15px;
-    border-radius: 12px;
-    border: 1px solid #e5e7eb;
-}
 </style>
 """, unsafe_allow_html=True)
 
@@ -135,7 +134,6 @@ def section_header(title, subtitle):
 
 
 def decode_image(uploaded_file):
-    """Convert an uploaded image into an OpenCV BGR array."""
     if uploaded_file is None:
         return None
 
@@ -144,13 +142,15 @@ def decode_image(uploaded_file):
         dtype=np.uint8
     )
 
-    image = cv2.imdecode(file_bytes, cv2.IMREAD_COLOR)
+    image = cv2.imdecode(
+        file_bytes,
+        cv2.IMREAD_COLOR
+    )
 
     return image
 
 
 def display_cv_image(image, caption="Processed Image"):
-    """Display OpenCV images correctly in Streamlit."""
     if image is None:
         return
 
@@ -160,8 +160,12 @@ def display_cv_image(image, caption="Processed Image"):
             caption=caption,
             use_container_width=True
         )
+
     else:
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        rgb = cv2.cvtColor(
+            image,
+            cv2.COLOR_BGR2RGB
+        )
 
         st.image(
             rgb,
@@ -170,8 +174,7 @@ def display_cv_image(image, caption="Processed Image"):
         )
 
 
-def resize_image(image, width=800):
-    """Resize image while preserving aspect ratio."""
+def resize_image(image, width=900):
     height, original_width = image.shape[:2]
 
     if original_width <= width:
@@ -185,61 +188,70 @@ def resize_image(image, width=800):
     )
 
 
-def get_gesture_model():
-    """
-    Download the official MediaPipe gesture recognition model
-    on first use.
-    """
-    model_dir = Path("models")
-    model_dir.mkdir(exist_ok=True)
+def determine_rps_result(player, computer):
+    if player == computer:
+        return "Draw"
 
-    model_path = model_dir / "gesture_recognizer.task"
+    winning_moves = {
+        "Rock": "Scissors",
+        "Paper": "Rock",
+        "Scissors": "Paper"
+    }
 
-    if not model_path.exists():
-        model_url = (
-            "https://storage.googleapis.com/"
-            "mediapipe-models/gesture_recognizer/"
-            "gesture_recognizer/float16/1/"
-            "gesture_recognizer.task"
-        )
+    if winning_moves[player] == computer:
+        return "You win!"
 
-        try:
-            with st.spinner("Downloading gesture recognition model..."):
-                urllib.request.urlretrieve(
-                    model_url,
-                    model_path
-                )
+    return "AI wins!"
 
-        except Exception as error:
-            st.error(f"Model download failed: {error}")
-            return None
 
-    return str(model_path)
-
+# ============================================================
+# MEDIAPIPE GESTURE RECOGNITION
+# ============================================================
 
 def recognize_gesture(image):
-    """Recognize hand gestures using MediaPipe Tasks."""
+
     try:
         import mediapipe as mp
 
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
 
-        model_path = get_gesture_model()
+        model_dir = Path("models")
+        model_dir.mkdir(exist_ok=True)
 
-        if model_path is None:
-            return None, None
+        model_path = model_dir / "gesture_recognizer.task"
+
+        if not model_path.exists():
+
+            model_url = (
+                "https://storage.googleapis.com/"
+                "mediapipe-models/gesture_recognizer/"
+                "gesture_recognizer/float16/1/"
+                "gesture_recognizer.task"
+            )
+
+            with st.spinner(
+                "Downloading gesture recognition model..."
+            ):
+
+                urllib.request.urlretrieve(
+                    model_url,
+                    model_path
+                )
 
         options = vision.GestureRecognizerOptions(
             base_options=python.BaseOptions(
-                model_asset_path=model_path
+                model_asset_path=str(model_path)
             ),
             running_mode=vision.RunningMode.IMAGE,
             num_hands=1,
             min_hand_detection_confidence=0.5
         )
 
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+        rgb = cv2.cvtColor(
+            image,
+            cv2.COLOR_BGR2RGB
+        )
 
         mp_image = mp.Image(
             image_format=mp.ImageFormat.SRGB,
@@ -257,54 +269,44 @@ def recognize_gesture(image):
 
         category = result.gestures[0][0]
 
-        return category.category_name, category.score
+        return (
+            category.category_name,
+            category.score
+        )
 
     except Exception as error:
-        st.error(f"Gesture recognition error: {error}")
+
+        st.error(
+            f"Gesture recognition failed: {error}"
+        )
+
         return None, None
-
-
-def determine_rps_result(player, computer):
-    """Determine Rock-Paper-Scissors outcome."""
-    if player == computer:
-        return "Draw"
-
-    winning_moves = {
-        "Rock": "Scissors",
-        "Paper": "Rock",
-        "Scissors": "Paper"
-    }
-
-    if winning_moves[player] == computer:
-        return "You win!"
-
-    return "AI wins!"
 
 
 # ============================================================
 # SESSION STATE
 # ============================================================
 
-if "player_score" not in st.session_state:
-    st.session_state.player_score = 0
+defaults = {
+    "player_score": 0,
+    "computer_score": 0,
+    "draw_score": 0,
+    "game_history": []
+}
 
-if "computer_score" not in st.session_state:
-    st.session_state.computer_score = 0
+for key, value in defaults.items():
 
-if "draw_score" not in st.session_state:
-    st.session_state.draw_score = 0
-
-if "game_history" not in st.session_state:
-    st.session_state.game_history = []
+    if key not in st.session_state:
+        st.session_state[key] = value
 
 
 # ============================================================
-# SIDEBAR
+# SIDEBAR NAVIGATION
 # ============================================================
 
 with st.sidebar:
 
-    st.markdown("## 🤖 AI LAB")
+    st.markdown("# 🤖 AI LAB")
 
     st.markdown("### CBSE Class 12")
     st.caption("Artificial Intelligence | Code 417")
@@ -323,14 +325,35 @@ with st.sidebar:
 
     st.markdown("---")
 
-    st.caption("Learning AI through practical exploration")
+    st.caption(
+        "Learn AI through practical exploration"
+    )
+
+
+# ============================================================
+# OPENCV AVAILABILITY CHECK
+# ============================================================
+
+if app_mode == "📷 Computer Vision" and not OPENCV_AVAILABLE:
+
+    st.error(
+        "OpenCV could not be loaded. "
+        "Please check the deployment dependencies."
+    )
+
+    st.code(OPENCV_ERROR)
+
+    st.info(
+        "Use Python 3.12 on Streamlit Cloud and install "
+        "opencv-python-headless."
+    )
 
 
 # ============================================================
 # MODULE 1: DASHBOARD
 # ============================================================
 
-if app_mode == "🏠 Dashboard":
+elif app_mode == "🏠 Dashboard":
 
     section_header(
         "CBSE Class 12 AI Exploration Lab",
@@ -340,18 +363,19 @@ if app_mode == "🏠 Dashboard":
     st.markdown("## Welcome to the AI Lab")
 
     st.write(
-        "This application demonstrates important concepts from "
-        "the CBSE Artificial Intelligence curriculum using "
-        "interactive computer vision and NLP experiments."
+        "This application demonstrates important concepts "
+        "from the CBSE Artificial Intelligence curriculum "
+        "using interactive Computer Vision and NLP experiments."
     )
 
     col1, col2, col3 = st.columns(3)
 
     with col1:
+
         st.markdown("""
         <div class="section-card">
             <h3>👁️ Computer Vision</h3>
-            <p>Explore how machines understand images and visual data.</p>
+            <p>Explore how machines understand images.</p>
             <ul>
                 <li>Image acquisition</li>
                 <li>Color spaces</li>
@@ -363,6 +387,7 @@ if app_mode == "🏠 Dashboard":
         """, unsafe_allow_html=True)
 
     with col2:
+
         st.markdown("""
         <div class="section-card">
             <h3>🔤 Natural Language Processing</h3>
@@ -378,10 +403,11 @@ if app_mode == "🏠 Dashboard":
         """, unsafe_allow_html=True)
 
     with col3:
+
         st.markdown("""
         <div class="section-card">
             <h3>🧠 AI Concepts</h3>
-            <p>Explore important AI fundamentals.</p>
+            <p>Explore foundational AI concepts.</p>
             <ul>
                 <li>Machine learning</li>
                 <li>Classification</li>
@@ -396,18 +422,12 @@ if app_mode == "🏠 Dashboard":
 
     c1, c2, c3 = st.columns(3)
 
-    with c1:
-        st.metric("AI Domains", "2", "CV + NLP")
-
-    with c2:
-        st.metric("CV Experiments", "8", "Image processing")
-
-    with c3:
-        st.metric("NLP Stages", "5", "Text pipeline")
+    c1.metric("AI Domains", "2", "CV + NLP")
+    c2.metric("CV Experiments", "4", "Image analysis")
+    c3.metric("NLP Stages", "6", "Text processing")
 
     st.info(
-        "Select a module from the sidebar to begin your "
-        "interactive AI exploration."
+        "Select a module from the sidebar to begin."
     )
 
 
@@ -415,7 +435,7 @@ if app_mode == "🏠 Dashboard":
 # MODULE 2: COMPUTER VISION
 # ============================================================
 
-elif app_mode == "📷 Computer Vision":
+elif app_mode == "📷 Computer Vision" and OPENCV_AVAILABLE:
 
     section_header(
         "Computer Vision Laboratory",
@@ -432,9 +452,10 @@ elif app_mode == "📷 Computer Vision":
         ]
     )
 
-    # --------------------------------------------------------
-    # CV TASK 1: GESTURE RECOGNITION
-    # --------------------------------------------------------
+
+    # ========================================================
+    # TASK 1: GESTURE GAME
+    # ========================================================
 
     if cv_task == "✊ Rock-Paper-Scissors Gesture Recognition":
 
@@ -442,7 +463,7 @@ elif app_mode == "📷 Computer Vision":
 
         st.write(
             "Capture an image of your hand. The pretrained "
-            "MediaPipe model will recognize the gesture."
+            "MediaPipe model will recognize your gesture."
         )
 
         st.markdown("""
@@ -454,8 +475,8 @@ elif app_mode == "📷 Computer Vision":
         """)
 
         st.info(
-            "For best results, keep your hand visible, "
-            "use a plain background, and ensure adequate lighting."
+            "Keep your hand visible, use good lighting, "
+            "and place it against a plain background."
         )
 
         camera_image = st.camera_input(
@@ -470,12 +491,14 @@ elif app_mode == "📷 Computer Vision":
 
                 display_cv_image(
                     image,
-                    "Captured Camera Image"
+                    "Captured Image"
                 )
 
                 if st.button("🔍 Analyze Hand Gesture"):
 
-                    gesture, confidence = recognize_gesture(image)
+                    gesture, confidence = recognize_gesture(
+                        image
+                    )
 
                     gesture_mapping = {
                         "Closed_Fist": "Rock",
@@ -497,45 +520,50 @@ elif app_mode == "📷 Computer Vision":
                         )
 
                         if result == "You win!":
+
                             st.session_state.player_score += 1
 
                         elif result == "AI wins!":
+
                             st.session_state.computer_score += 1
 
                         else:
+
                             st.session_state.draw_score += 1
 
                         st.session_state.game_history.append({
                             "Player": player_move,
                             "AI": computer_move,
                             "Result": result,
-                            "Confidence": round(confidence, 3)
+                            "Confidence": round(
+                                confidence, 3
+                            )
                         })
 
                         st.markdown("## 🎮 Round Result")
 
                         c1, c2, c3 = st.columns(3)
 
-                        with c1:
-                            st.metric(
-                                "Your Move",
-                                player_move
-                            )
+                        c1.metric(
+                            "Your Move",
+                            player_move
+                        )
 
-                        with c2:
-                            st.metric(
-                                "AI Move",
-                                computer_move
-                            )
+                        c2.metric(
+                            "AI Move",
+                            computer_move
+                        )
 
-                        with c3:
-                            st.metric(
-                                "Outcome",
-                                result
-                            )
+                        c3.metric(
+                            "Outcome",
+                            result
+                        )
 
                         st.progress(
-                            min(max(confidence, 0.0), 1.0),
+                            min(
+                                max(confidence, 0.0),
+                                1.0
+                            ),
                             text=(
                                 f"Gesture Confidence: "
                                 f"{confidence:.1%}"
@@ -543,23 +571,34 @@ elif app_mode == "📷 Computer Vision":
                         )
 
                         if result == "You win!":
-                            st.success("🎉 Congratulations!")
+
+                            st.success(
+                                "🎉 Congratulations!"
+                            )
 
                         elif result == "AI wins!":
-                            st.warning("🤖 AI wins this round!")
+
+                            st.warning(
+                                "🤖 AI wins this round!"
+                            )
 
                         else:
-                            st.info("🤝 It's a draw!")
+
+                            st.info(
+                                "🤝 It's a draw!"
+                            )
 
                     elif gesture == "None":
+
                         st.warning(
                             "No recognizable hand gesture found."
                         )
 
                     else:
+
                         st.warning(
-                            f"Recognized gesture: {gesture}. "
-                            "Use Rock, Paper, or Scissors."
+                            f"Detected {gesture}. "
+                            "Try Rock, Paper, or Scissors."
                         )
 
         st.markdown("## 🏆 Scoreboard")
@@ -601,9 +640,10 @@ elif app_mode == "📷 Computer Vision":
                 use_container_width=True
             )
 
-    # --------------------------------------------------------
-    # CV TASK 2: IMAGE PROCESSING
-    # --------------------------------------------------------
+
+    # ========================================================
+    # TASK 2: IMAGE PROCESSING
+    # ========================================================
 
     elif cv_task == "🖼️ Image Processing Sandbox":
 
@@ -647,12 +687,12 @@ elif app_mode == "📷 Computer Vision":
                 col1, col2 = st.columns(2)
 
                 with col1:
+
                     display_cv_image(
                         image,
                         "Original Image"
                     )
 
-                # Convert to grayscale when needed
                 gray = cv2.cvtColor(
                     image,
                     cv2.COLOR_BGR2GRAY
@@ -661,9 +701,11 @@ elif app_mode == "📷 Computer Vision":
                 with col2:
 
                     if filter_mode == "Original Image":
+
                         output = image
 
                     elif filter_mode == "Grayscale Conversion":
+
                         output = gray
 
                     elif filter_mode == "Gaussian Blur":
@@ -798,7 +840,9 @@ elif app_mode == "📷 Computer Vision":
                             "Red": 2
                         }
 
-                        output = image[:, :, channel_map[channel]]
+                        output = image[
+                            :, :, channel_map[channel]
+                        ]
 
                     elif filter_mode == "Image Negative":
 
@@ -859,7 +903,6 @@ elif app_mode == "📷 Computer Vision":
                 c2.metric("Height", f"{height}px")
                 c3.metric("Channels", image.shape[2])
 
-                # Download processed image
                 success, encoded = cv2.imencode(
                     ".png",
                     output
@@ -874,9 +917,10 @@ elif app_mode == "📷 Computer Vision":
                         mime="image/png"
                     )
 
-    # --------------------------------------------------------
-    # CV TASK 3: CONTOUR ANALYSIS
-    # --------------------------------------------------------
+
+    # ========================================================
+    # TASK 3: CONTOUR ANALYSIS
+    # ========================================================
 
     elif cv_task == "🔍 Contour & Shape Analysis":
 
@@ -939,6 +983,7 @@ elif app_mode == "📷 Computer Vision":
             for index, contour in enumerate(contours):
 
                 area = cv2.contourArea(contour)
+
                 perimeter = cv2.arcLength(
                     contour,
                     True
@@ -957,9 +1002,10 @@ elif app_mode == "📷 Computer Vision":
                     use_container_width=True
                 )
 
-    # --------------------------------------------------------
-    # CV TASK 4: PIXEL ANALYSIS
-    # --------------------------------------------------------
+
+    # ========================================================
+    # TASK 4: PIXEL ANALYSIS
+    # ========================================================
 
     elif cv_task == "📊 Pixel Analysis Laboratory":
 
@@ -1075,15 +1121,13 @@ elif app_mode == "🔤 Natural Language Processing":
         st.markdown("### Pipeline Information")
 
         st.info(
-            "The pipeline performs normalization, tokenization, "
-            "stop-word filtering, stemming, and vectorization."
+            "Normalization → Tokenization → Stop-word removal "
+            "→ Stemming → Lemmatization → Vectorization"
         )
 
     if st.button("🚀 Execute NLP Pipeline"):
 
-        # ----------------------------------------------------
         # STEP 1: NORMALIZATION
-        # ----------------------------------------------------
 
         normalized_text = sample_text.lower()
 
@@ -1091,9 +1135,7 @@ elif app_mode == "🔤 Natural Language Processing":
 
         st.code(normalized_text)
 
-        # ----------------------------------------------------
         # STEP 2: TOKENIZATION
-        # ----------------------------------------------------
 
         tokens = re.findall(
             r"\b[a-zA-Z]+\b",
@@ -1109,9 +1151,7 @@ elif app_mode == "🔤 Natural Language Processing":
             len(tokens)
         )
 
-        # ----------------------------------------------------
         # STEP 3: STOP WORD REMOVAL
-        # ----------------------------------------------------
 
         stop_words = {
             "is", "the", "and", "are", "of",
@@ -1142,9 +1182,9 @@ elif app_mode == "🔤 Natural Language Processing":
             len(filtered_tokens)
         )
 
-        # ----------------------------------------------------
         # STEP 4: STEMMING
-        # ----------------------------------------------------
+
+        from nltk.stem import PorterStemmer
 
         stemmer = PorterStemmer()
 
@@ -1163,9 +1203,7 @@ elif app_mode == "🔤 Natural Language Processing":
 
         st.write(stemmed_tokens)
 
-        # ----------------------------------------------------
         # STEP 5: SIMPLE LEMMATIZATION
-        # ----------------------------------------------------
 
         if perform_lemmatization:
 
@@ -1177,18 +1215,17 @@ elif app_mode == "🔤 Natural Language Processing":
                 "worse": "bad"
             }
 
-            lemmatized_tokens = []
-
-            for word in stemmed_tokens:
-
-                lemmatized_tokens.append(
-                    simple_lemma_rules.get(
-                        word,
-                        word
-                    )
+            lemmatized_tokens = [
+                simple_lemma_rules.get(
+                    word,
+                    word
                 )
+                for word in stemmed_tokens
+            ]
 
-            st.markdown("### Step 5: Simple Lemmatization")
+            st.markdown(
+                "### Step 5: Simple Lemmatization"
+            )
 
             st.write(lemmatized_tokens)
 
@@ -1198,9 +1235,7 @@ elif app_mode == "🔤 Natural Language Processing":
 
             final_tokens = stemmed_tokens
 
-        # ----------------------------------------------------
         # STEP 6: BAG OF WORDS
-        # ----------------------------------------------------
 
         st.markdown("### Step 6: Bag of Words")
 
@@ -1225,9 +1260,7 @@ elif app_mode == "🔤 Natural Language Processing":
             use_container_width=True
         )
 
-        # ----------------------------------------------------
-        # STEP 7: VECTOR REPRESENTATION
-        # ----------------------------------------------------
+        # STEP 7: NUMERICAL VECTOR
 
         st.markdown("### Step 7: Numerical Vector")
 
