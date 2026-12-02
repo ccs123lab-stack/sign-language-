@@ -1,3 +1,7 @@
 streamlit
-opencv-python-headless
-numpy
+numpy>=2,<3
+pandas
+pillow
+opencv-contrib-python==4.11.0.86
+mediapipe==0.10.35
+nltk

@@ -1,319 +1,1470 @@
-import csv
-import io
+
+import streamlit as st
+import numpy as np
+import pandas as pd
 import random
 import re
+import sys
+import urllib.request
+from pathlib import Path
+from collections import Counter
 
-import cv2
-import numpy as np
-import streamlit as st
+# ============================================================
+# SAFE OPENCV IMPORT
+# ============================================================
 
+try:
+    import cv2
+    OPENCV_AVAILABLE = True
+    OPENCV_ERROR = None
+
+except Exception as error:
+    OPENCV_AVAILABLE = False
+    OPENCV_ERROR = str(error)
+
+
+# ============================================================
+# PAGE CONFIGURATION
+# ============================================================
 
 st.set_page_config(
-    page_title="Sign Language Studio",
-    page_icon="🤟",
+    page_title="CBSE Class 12 AI Exploration Lab",
+    page_icon="🤖",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="expanded"
 )
 
-SIGNS = {
-    "HELLO": {
-        "category": "Everyday",
-        "description": "Hold a flat hand near your forehead, then move it outward in a small greeting.",
-        "tip": "Keep the movement relaxed, like a small wave away from your brow.",
-    },
-    "THANK YOU": {
-        "category": "Everyday",
-        "description": "Touch the fingertips of a flat hand to your chin, then move the hand forward and down.",
-        "tip": "Let your facial expression carry the warmth of the phrase.",
-    },
-    "PLEASE": {
-        "category": "Everyday",
-        "description": "Place a flat hand on your chest and move it in a small circle.",
-        "tip": "Use a natural, gentle circular movement.",
-    },
-    "YES": {
-        "category": "Conversation",
-        "description": "Make a fist and nod it up and down, as if it were a small head agreeing.",
-        "tip": "Keep the wrist loose and the movement compact.",
-    },
-    "NO": {
-        "category": "Conversation",
-        "description": "Extend your index and middle fingers, then bring them down to meet your thumb.",
-        "tip": "The two fingers close together once, like a small beak.",
-    },
-    "HELP": {
-        "category": "Conversation",
-        "description": "Place a closed fist on your open, upturned palm and lift both hands together.",
-        "tip": "Keep the supporting palm open and easy to see.",
-    },
-    "SORRY": {
-        "category": "Feelings",
-        "description": "Make a fist and move it in a small circle over the center of your chest.",
-        "tip": "A sincere facial expression is part of the message.",
-    },
-    "LOVE": {
-        "category": "Feelings",
-        "description": "Cross both arms over your chest, with hands in loose fists.",
-        "tip": "Hold the shape comfortably without squeezing your arms.",
-    },
+
+# ============================================================
+# CUSTOM CSS
+# ============================================================
+
+st.markdown("""
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Inter', sans-serif;
 }
 
-NAV_ITEMS = [
-    "Overview",
-    "Sign library",
-    "Practice",
-    "Camera lab",
-    "Text tools",
-    "Learning map",
-]
+.stApp {
+    background: linear-gradient(135deg, #f8fafc 0%, #eef2ff 100%);
+}
+
+.block-container {
+    padding-top: 2rem;
+    padding-bottom: 3rem;
+}
+
+.hero {
+    background: linear-gradient(120deg, #1e3a8a, #4338ca, #7c3aed);
+    padding: 35px;
+    border-radius: 20px;
+    color: white;
+    margin-bottom: 25px;
+}
+
+.hero h1 {
+    font-size: 36px;
+    font-weight: 800;
+    color: white;
+}
+
+.hero p {
+    font-size: 17px;
+    color: #e0e7ff;
+}
+
+.section-card {
+    background: white;
+    padding: 24px;
+    border-radius: 16px;
+    border: 1px solid #e5e7eb;
+    box-shadow: 0 4px 12px rgba(30, 58, 138, 0.05);
+    margin-bottom: 18px;
+}
+
+.section-card h3 {
+    color: #1e3a8a;
+}
+
+.metric-card {
+    background: white;
+    padding: 20px;
+    border-radius: 14px;
+    text-align: center;
+    border: 1px solid #e5e7eb;
+}
+
+div.stButton > button {
+    border-radius: 10px;
+    font-weight: 600;
+    border: none;
+    background: linear-gradient(90deg, #4338ca, #7c3aed);
+    color: white;
+}
+
+div.stButton > button:hover {
+    color: white;
+    border: 1px solid #4338ca;
+}
+
+[data-testid="stSidebar"] {
+    background: #111827;
+}
+
+[data-testid="stSidebar"] * {
+    color: #f9fafb;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ============================================================
+# HELPER FUNCTIONS
+# ============================================================
+
+def section_header(title, subtitle):
+    st.markdown(f"""
+    <div class="hero">
+        <h1>{title}</h1>
+        <p>{subtitle}</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+
+def decode_image(uploaded_file):
+    if uploaded_file is None:
+        return None
+
+    file_bytes = np.asarray(
+        bytearray(uploaded_file.getvalue()),
+        dtype=np.uint8
+    )
+
+    image = cv2.imdecode(
+        file_bytes,
+        cv2.IMREAD_COLOR
+    )
+
+    return image
+
+
+def display_cv_image(image, caption="Processed Image"):
+    if image is None:
+        return
+
+    if len(image.shape) == 2:
+        st.image(
+            image,
+            caption=caption,
+            width="stretch"
+        )
+
+    else:
+        rgb = cv2.cvtColor(
+            image,
+            cv2.COLOR_BGR2RGB
+        )
+
+        st.image(
+            rgb,
+            caption=caption,
+            width="stretch"
+        )
+
+
+def resize_image(image, width=900):
+    height, original_width = image.shape[:2]
+
+    if original_width <= width:
+        return image
+
+    ratio = width / original_width
+
+    return cv2.resize(
+        image,
+        (width, int(height * ratio))
+    )
+
+
+def determine_rps_result(player, computer):
+    if player == computer:
+        return "Draw"
+
+    winning_moves = {
+        "Rock": "Scissors",
+        "Paper": "Rock",
+        "Scissors": "Paper"
+    }
+
+    if winning_moves[player] == computer:
+        return "You win!"
+
+    return "AI wins!"
+
+
+# ============================================================
+# MEDIAPIPE GESTURE RECOGNITION
+# ============================================================
+
+def recognize_gesture(image):
+
+    try:
+        import mediapipe as mp
+
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
+
+        model_dir = Path("models")
+        model_dir.mkdir(exist_ok=True)
+
+        model_path = model_dir / "gesture_recognizer.task"
+
+        if not model_path.exists():
+
+            model_url = (
+                "https://storage.googleapis.com/"
+                "mediapipe-models/gesture_recognizer/"
+                "gesture_recognizer/float16/1/"
+                "gesture_recognizer.task"
+            )
+
+            with st.spinner(
+                "Downloading gesture recognition model..."
+            ):
+
+                urllib.request.urlretrieve(
+                    model_url,
+                    model_path
+                )
+
+        options = vision.GestureRecognizerOptions(
+            base_options=python.BaseOptions(
+                model_asset_path=str(model_path)
+            ),
+            running_mode=vision.RunningMode.IMAGE,
+            num_hands=1,
+            min_hand_detection_confidence=0.5
+        )
+
+        rgb = cv2.cvtColor(
+            image,
+            cv2.COLOR_BGR2RGB
+        )
+
+        mp_image = mp.Image(
+            image_format=mp.ImageFormat.SRGB,
+            data=rgb
+        )
+
+        with vision.GestureRecognizer.create_from_options(
+            options
+        ) as recognizer:
+
+            result = recognizer.recognize(mp_image)
+
+        if not result.gestures:
+            return None, None
+
+        category = result.gestures[0][0]
+
+        return (
+            category.category_name,
+            category.score
+        )
+
+    except Exception as error:
+
+        st.error(
+            f"Gesture recognition failed: {error}"
+        )
+
+        return None, None
+
+
+# ============================================================
+# SESSION STATE
+# ============================================================
+
+defaults = {
+    "player_score": 0,
+    "computer_score": 0,
+    "draw_score": 0,
+    "game_history": []
+}
+
+for key, value in defaults.items():
+
+    if key not in st.session_state:
+        st.session_state[key] = value
+
+
+# ============================================================
+# SIDEBAR NAVIGATION
+# ============================================================
+
+with st.sidebar:
+
+    st.markdown("# 🤖 AI LAB")
+
+    st.markdown("### CBSE Class 12")
+    st.caption("Artificial Intelligence | Code 417")
+
+    st.markdown("---")
+
+    app_mode = st.radio(
+        "NAVIGATION",
+        [
+            "🏠 Dashboard",
+            "📷 Computer Vision",
+            "🔤 Natural Language Processing",
+            "📚 AI Concepts & Quiz",
+            "🤟 Sign Language Studio"
+        ]
+    )
+
+    st.markdown("---")
+
+    st.caption(
+        "Learn AI through practical exploration"
+    )
+
+
+# ============================================================
+# OPENCV AVAILABILITY CHECK
+# ============================================================
+
+if app_mode == "📷 Computer Vision" and not OPENCV_AVAILABLE:
+
+    st.error(
+        "OpenCV could not be loaded. "
+        "Please check the deployment dependencies."
+    )
+
+    st.code(OPENCV_ERROR)
+
+    st.info(
+        "Install the dependencies listed in requirements.txt, "
+        "including opencv-contrib-python."
+    )
+
+# ============================================================
+# MODULE 5: SIGN LANGUAGE STUDIO
+# ============================================================
+
+elif app_mode == "🤟 Sign Language Studio":
+
+    from sign_language_studio import render_sign_language_studio
+
+    render_sign_language_studio(
+        cv2 if OPENCV_AVAILABLE else None
+    )
+
+
+# ============================================================
+# MODULE 1: DASHBOARD
+# ============================================================
+
+elif app_mode == "🏠 Dashboard":
+
+    section_header(
+        "CBSE Class 12 AI Exploration Lab",
+        "Learn Artificial Intelligence through interactive experiments."
+    )
+
+    st.markdown("## Welcome to the AI Lab")
+
+    st.write(
+        "This application demonstrates important concepts "
+        "from the CBSE Artificial Intelligence curriculum "
+        "using interactive Computer Vision and NLP experiments."
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    with col1:
+
+        st.markdown("""
+        <div class="section-card">
+            <h3>👁️ Computer Vision</h3>
+            <p>Explore how machines understand images.</p>
+            <ul>
+                <li>Image acquisition</li>
+                <li>Color spaces</li>
+                <li>Thresholding</li>
+                <li>Edge detection</li>
+                <li>Gesture recognition</li>
+            </ul>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col2:
+
+        st.markdown("""
+        <div class="section-card">
+            <h3>🔤 Natural Language Processing</h3>
+            <p>Understand how machines process human language.</p>
+            <ul>
+                <li>Tokenization</li>
+                <li>Stop-word removal</li>
+                <li>Stemming</li>
+                <li>Lemmatization</li>
+                <li>Bag of Words</li>
+            </ul>
+        </div>
+        """, unsafe_allow_html=True)
+
+    with col3:
+
+        st.markdown("""
+        <div class="section-card">
+            <h3>🧠 AI Concepts</h3>
+            <p>Explore foundational AI concepts.</p>
+            <ul>
+                <li>Machine learning</li>
+                <li>Classification</li>
+                <li>Training data</li>
+                <li>Model evaluation</li>
+                <li>Ethical AI</li>
+            </ul>
+        </div>
+        """, unsafe_allow_html=True)
+
+    st.markdown("## Learning Dashboard")
+
+    c1, c2, c3 = st.columns(3)
+
+    c1.metric("AI Domains", "2", "CV + NLP")
+    c2.metric("CV Experiments", "4", "Image analysis")
+    c3.metric("NLP Stages", "6", "Text processing")
+
+    st.info(
+        "Select a module from the sidebar to begin."
+    )
+
+
+# ============================================================
+# MODULE 2: COMPUTER VISION
+# ============================================================
+
+elif app_mode == "📷 Computer Vision" and OPENCV_AVAILABLE:
+
+    section_header(
+        "Computer Vision Laboratory",
+        "Explore image processing, feature extraction, and gesture recognition."
+    )
+
+    cv_task = st.selectbox(
+        "Choose an experiment:",
+        [
+            "✊ Rock-Paper-Scissors Gesture Recognition",
+            "🖼️ Image Processing Sandbox",
+            "🔍 Contour & Shape Analysis",
+            "📊 Pixel Analysis Laboratory"
+        ]
+    )
+
+
+    # ========================================================
+    # TASK 1: GESTURE GAME
+    # ========================================================
+
+    if cv_task == "✊ Rock-Paper-Scissors Gesture Recognition":
+
+        st.markdown("## ✊ Hand Gesture Recognition")
+
+        st.write(
+            "Capture an image of your hand. The pretrained "
+            "MediaPipe model will recognize your gesture."
+        )
+
+        st.markdown("""
+        | Gesture | Game Move |
+        |---|---|
+        | Closed Fist | Rock |
+        | Open Palm | Paper |
+        | Victory Sign | Scissors |
+        """)
+
+        st.info(
+            "Keep your hand visible, use good lighting, "
+            "and place it against a plain background."
+        )
+
+        camera_image = st.camera_input(
+            "Capture your hand gesture"
+        )
+
+        if camera_image is not None:
+
+            image = decode_image(camera_image)
+
+            if image is not None:
+
+                display_cv_image(
+                    image,
+                    "Captured Image"
+                )
+
+                if st.button("🔍 Analyze Hand Gesture"):
+
+                    gesture, confidence = recognize_gesture(
+                        image
+                    )
+
+                    gesture_mapping = {
+                        "Closed_Fist": "Rock",
+                        "Open_Palm": "Paper",
+                        "Victory": "Scissors"
+                    }
+
+                    if gesture in gesture_mapping:
+
+                        player_move = gesture_mapping[gesture]
+
+                        computer_move = random.choice(
+                            ["Rock", "Paper", "Scissors"]
+                        )
+
+                        result = determine_rps_result(
+                            player_move,
+                            computer_move
+                        )
+
+                        if result == "You win!":
+
+                            st.session_state.player_score += 1
+
+                        elif result == "AI wins!":
+
+                            st.session_state.computer_score += 1
+
+                        else:
+
+                            st.session_state.draw_score += 1
+
+                        st.session_state.game_history.append({
+                            "Player": player_move,
+                            "AI": computer_move,
+                            "Result": result,
+                            "Confidence": round(
+                                confidence, 3
+                            )
+                        })
+
+                        st.markdown("## 🎮 Round Result")
+
+                        c1, c2, c3 = st.columns(3)
+
+                        c1.metric(
+                            "Your Move",
+                            player_move
+                        )
+
+                        c2.metric(
+                            "AI Move",
+                            computer_move
+                        )
+
+                        c3.metric(
+                            "Outcome",
+                            result
+                        )
+
+                        st.progress(
+                            min(
+                                max(confidence, 0.0),
+                                1.0
+                            ),
+                            text=(
+                                f"Gesture Confidence: "
+                                f"{confidence:.1%}"
+                            )
+                        )
+
+                        if result == "You win!":
+
+                            st.success(
+                                "🎉 Congratulations!"
+                            )
+
+                        elif result == "AI wins!":
+
+                            st.warning(
+                                "🤖 AI wins this round!"
+                            )
+
+                        else:
+
+                            st.info(
+                                "🤝 It's a draw!"
+                            )
+
+                    elif gesture == "None":
+
+                        st.warning(
+                            "No recognizable hand gesture found."
+                        )
+
+                    else:
+
+                        st.warning(
+                            f"Detected {gesture}. "
+                            "Try Rock, Paper, or Scissors."
+                        )
+
+        st.markdown("## 🏆 Scoreboard")
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric(
+            "Player Wins",
+            st.session_state.player_score
+        )
+
+        c2.metric(
+            "AI Wins",
+            st.session_state.computer_score
+        )
+
+        c3.metric(
+            "Draws",
+            st.session_state.draw_score
+        )
+
+        if st.button("🔄 Reset Game"):
+
+            st.session_state.player_score = 0
+            st.session_state.computer_score = 0
+            st.session_state.draw_score = 0
+            st.session_state.game_history = []
+
+            st.rerun()
+
+        if st.session_state.game_history:
+
+            st.markdown("### Game History")
+
+            st.dataframe(
+                pd.DataFrame(
+                    st.session_state.game_history
+                ),
+                width="stretch"
+            )
+
+
+    # ========================================================
+    # TASK 2: IMAGE PROCESSING
+    # ========================================================
+
+    elif cv_task == "🖼️ Image Processing Sandbox":
+
+        st.markdown("## 🖼️ Image Processing Engine")
+
+        uploaded_file = st.file_uploader(
+            "Upload an image",
+            type=["jpg", "jpeg", "png", "bmp"]
+        )
+
+        if uploaded_file is not None:
+
+            image = decode_image(uploaded_file)
+
+            if image is not None:
+
+                image = resize_image(image)
+
+                filter_mode = st.selectbox(
+                    "Select image processing operation",
+                    [
+                        "Original Image",
+                        "Grayscale Conversion",
+                        "Gaussian Blur",
+                        "Median Blur",
+                        "Binary Threshold",
+                        "Adaptive Threshold",
+                        "Otsu Threshold",
+                        "Canny Edge Detection",
+                        "Sobel Edge Detection",
+                        "Laplacian Edge Detection",
+                        "Histogram Equalization",
+                        "Color Channel Extraction",
+                        "Image Negative",
+                        "Sharpening",
+                        "Morphological Dilation",
+                        "Morphological Erosion"
+                    ]
+                )
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+
+                    display_cv_image(
+                        image,
+                        "Original Image"
+                    )
+
+                gray = cv2.cvtColor(
+                    image,
+                    cv2.COLOR_BGR2GRAY
+                )
+
+                with col2:
+
+                    if filter_mode == "Original Image":
+
+                        output = image
+
+                    elif filter_mode == "Grayscale Conversion":
+
+                        output = gray
+
+                    elif filter_mode == "Gaussian Blur":
+
+                        kernel = st.slider(
+                            "Gaussian Kernel Size",
+                            3, 21, 7, step=2
+                        )
+
+                        output = cv2.GaussianBlur(
+                            image,
+                            (kernel, kernel),
+                            0
+                        )
+
+                    elif filter_mode == "Median Blur":
+
+                        kernel = st.slider(
+                            "Median Kernel Size",
+                            3, 21, 5, step=2
+                        )
+
+                        output = cv2.medianBlur(
+                            image,
+                            kernel
+                        )
+
+                    elif filter_mode == "Binary Threshold":
+
+                        threshold_value = st.slider(
+                            "Threshold Value",
+                            0, 255, 127
+                        )
+
+                        _, output = cv2.threshold(
+                            gray,
+                            threshold_value,
+                            255,
+                            cv2.THRESH_BINARY
+                        )
+
+                    elif filter_mode == "Adaptive Threshold":
+
+                        output = cv2.adaptiveThreshold(
+                            gray,
+                            255,
+                            cv2.ADAPTIVE_THRESH_GAUSSIAN_C,
+                            cv2.THRESH_BINARY,
+                            11,
+                            2
+                        )
+
+                    elif filter_mode == "Otsu Threshold":
+
+                        _, output = cv2.threshold(
+                            gray,
+                            0,
+                            255,
+                            cv2.THRESH_BINARY + cv2.THRESH_OTSU
+                        )
+
+                    elif filter_mode == "Canny Edge Detection":
+
+                        low = st.slider(
+                            "Lower Threshold",
+                            0, 255, 100
+                        )
+
+                        high = st.slider(
+                            "Upper Threshold",
+                            0, 255, 200
+                        )
+
+                        output = cv2.Canny(
+                            gray,
+                            low,
+                            high
+                        )
+
+                    elif filter_mode == "Sobel Edge Detection":
+
+                        sobel_x = cv2.Sobel(
+                            gray,
+                            cv2.CV_64F,
+                            1, 0,
+                            ksize=3
+                        )
+
+                        sobel_y = cv2.Sobel(
+                            gray,
+                            cv2.CV_64F,
+                            0, 1,
+                            ksize=3
+                        )
+
+                        magnitude = cv2.magnitude(
+                            sobel_x,
+                            sobel_y
+                        )
+
+                        output = cv2.convertScaleAbs(
+                            magnitude
+                        )
+
+                    elif filter_mode == "Laplacian Edge Detection":
+
+                        laplacian = cv2.Laplacian(
+                            gray,
+                            cv2.CV_64F
+                        )
+
+                        output = cv2.convertScaleAbs(
+                            laplacian
+                        )
+
+                    elif filter_mode == "Histogram Equalization":
+
+                        output = cv2.equalizeHist(
+                            gray
+                        )
+
+                    elif filter_mode == "Color Channel Extraction":
+
+                        channel = st.selectbox(
+                            "Select channel",
+                            ["Blue", "Green", "Red"]
+                        )
+
+                        channel_map = {
+                            "Blue": 0,
+                            "Green": 1,
+                            "Red": 2
+                        }
+
+                        output = image[
+                            :, :, channel_map[channel]
+                        ]
+
+                    elif filter_mode == "Image Negative":
+
+                        output = 255 - image
+
+                    elif filter_mode == "Sharpening":
+
+                        kernel = np.array([
+                            [0, -1, 0],
+                            [-1, 5, -1],
+                            [0, -1, 0]
+                        ])
+
+                        output = cv2.filter2D(
+                            image,
+                            -1,
+                            kernel
+                        )
+
+                    elif filter_mode == "Morphological Dilation":
+
+                        kernel = np.ones(
+                            (5, 5),
+                            np.uint8
+                        )
+
+                        output = cv2.dilate(
+                            gray,
+                            kernel,
+                            iterations=1
+                        )
+
+                    elif filter_mode == "Morphological Erosion":
+
+                        kernel = np.ones(
+                            (5, 5),
+                            np.uint8
+                        )
+
+                        output = cv2.erode(
+                            gray,
+                            kernel,
+                            iterations=1
+                        )
+
+                    display_cv_image(
+                        output,
+                        filter_mode
+                    )
+
+                st.markdown("### 📐 Image Information")
+
+                height, width = image.shape[:2]
+
+                c1, c2, c3 = st.columns(3)
+
+                c1.metric("Width", f"{width}px")
+                c2.metric("Height", f"{height}px")
+                c3.metric("Channels", image.shape[2])
+
+                success, encoded = cv2.imencode(
+                    ".png",
+                    output
+                )
+
+                if success:
+
+                    st.download_button(
+                        "⬇️ Download Processed Image",
+                        data=encoded.tobytes(),
+                        file_name="processed_image.png",
+                        mime="image/png"
+                    )
+
+
+    # ========================================================
+    # TASK 3: CONTOUR ANALYSIS
+    # ========================================================
+
+    elif cv_task == "🔍 Contour & Shape Analysis":
+
+        st.markdown("## 🔍 Contour Detection Laboratory")
+
+        uploaded_file = st.file_uploader(
+            "Upload a shape image",
+            type=["jpg", "jpeg", "png"]
+        )
+
+        if uploaded_file is not None:
+
+            image = decode_image(uploaded_file)
+
+            gray = cv2.cvtColor(
+                image,
+                cv2.COLOR_BGR2GRAY
+            )
+
+            threshold = st.slider(
+                "Binary Threshold",
+                0, 255, 127
+            )
+
+            _, binary = cv2.threshold(
+                gray,
+                threshold,
+                255,
+                cv2.THRESH_BINARY
+            )
+
+            contours, hierarchy = cv2.findContours(
+                binary,
+                cv2.RETR_EXTERNAL,
+                cv2.CHAIN_APPROX_SIMPLE
+            )
+
+            output = image.copy()
+
+            cv2.drawContours(
+                output,
+                contours,
+                -1,
+                (0, 255, 0),
+                3
+            )
+
+            display_cv_image(
+                output,
+                "Detected Contours"
+            )
+
+            st.metric(
+                "Number of Detected Shapes",
+                len(contours)
+            )
+
+            contour_data = []
+
+            for index, contour in enumerate(contours):
+
+                area = cv2.contourArea(contour)
+
+                perimeter = cv2.arcLength(
+                    contour,
+                    True
+                )
+
+                contour_data.append({
+                    "Contour": index + 1,
+                    "Area": round(area, 2),
+                    "Perimeter": round(perimeter, 2)
+                })
+
+            if contour_data:
+
+                st.dataframe(
+                    pd.DataFrame(contour_data),
+                    width="stretch"
+                )
+
+
+    # ========================================================
+    # TASK 4: PIXEL ANALYSIS
+    # ========================================================
+
+    elif cv_task == "📊 Pixel Analysis Laboratory":
+
+        st.markdown("## 📊 Pixel Analysis")
+
+        uploaded_file = st.file_uploader(
+            "Upload an image",
+            type=["jpg", "jpeg", "png"]
+        )
+
+        if uploaded_file is not None:
+
+            image = decode_image(uploaded_file)
+
+            gray = cv2.cvtColor(
+                image,
+                cv2.COLOR_BGR2GRAY
+            )
+
+            display_cv_image(
+                gray,
+                "Grayscale Image"
+            )
+
+            pixel_values = gray.flatten()
+
+            st.write("### Statistical Analysis")
+
+            c1, c2, c3, c4 = st.columns(4)
+
+            c1.metric(
+                "Minimum",
+                int(pixel_values.min())
+            )
+
+            c2.metric(
+                "Maximum",
+                int(pixel_values.max())
+            )
+
+            c3.metric(
+                "Mean",
+                round(float(pixel_values.mean()), 2)
+            )
+
+            c4.metric(
+                "Standard Deviation",
+                round(float(pixel_values.std()), 2)
+            )
+
+            histogram = cv2.calcHist(
+                [gray],
+                [0],
+                None,
+                [256],
+                [0, 256]
+            )
+
+            histogram_df = pd.DataFrame({
+                "Pixel Intensity": range(256),
+                "Frequency": histogram.flatten()
+            })
+
+            st.line_chart(
+                histogram_df.set_index(
+                    "Pixel Intensity"
+                )
+            )
+
+
+# ============================================================
+# MODULE 3: NLP
+# ============================================================
+
+elif app_mode == "🔤 Natural Language Processing":
+
+    section_header(
+        "Natural Language Processing Laboratory",
+        "Transform human language into structured numerical representations."
+    )
+
+    st.markdown("## 📝 Text Processing Pipeline")
+
+    sample_text = st.text_area(
+        "Enter your text corpus:",
+        "Artificial Intelligence is changing the world. "
+        "Computer Vision and NLP are important parts of AI."
+    )
+
+    col1, col2 = st.columns(2)
+
+    with col1:
+
+        st.markdown("### Processing Options")
+
+        remove_stopwords = st.checkbox(
+            "Remove stop words",
+            value=True
+        )
+
+        perform_stemming = st.checkbox(
+            "Apply stemming",
+            value=True
+        )
+
+        perform_lemmatization = st.checkbox(
+            "Apply simple lemmatization",
+            value=False
+        )
+
+    with col2:
+
+        st.markdown("### Pipeline Information")
+
+        st.info(
+            "Normalization → Tokenization → Stop-word removal "
+            "→ Stemming → Lemmatization → Vectorization"
+        )
+
+    if st.button("🚀 Execute NLP Pipeline"):
+
+        # STEP 1: NORMALIZATION
+
+        normalized_text = sample_text.lower()
+
+        st.markdown("### Step 1: Text Normalization")
+
+        st.code(normalized_text)
+
+        # STEP 2: TOKENIZATION
+
+        tokens = re.findall(
+            r"\b[a-zA-Z]+\b",
+            normalized_text
+        )
+
+        st.markdown("### Step 2: Tokenization")
+
+        st.write(tokens)
+
+        st.metric(
+            "Total Tokens",
+            len(tokens)
+        )
+
+        # STEP 3: STOP WORD REMOVAL
+
+        stop_words = {
+            "is", "the", "and", "are", "of",
+            "to", "in", "a", "an", "for",
+            "with", "on", "at", "by", "it",
+            "this", "that", "from", "as",
+            "was", "were", "be", "or"
+        }
+
+        if remove_stopwords:
+
+            filtered_tokens = [
+                word
+                for word in tokens
+                if word not in stop_words
+            ]
+
+        else:
+
+            filtered_tokens = tokens
+
+        st.markdown("### Step 3: Stop Word Removal")
+
+        st.write(filtered_tokens)
+
+        st.metric(
+            "Remaining Tokens",
+            len(filtered_tokens)
+        )
+
+        # STEP 4: STEMMING
+
+        from nltk.stem import PorterStemmer
+
+        stemmer = PorterStemmer()
+
+        if perform_stemming:
+
+            stemmed_tokens = [
+                stemmer.stem(word)
+                for word in filtered_tokens
+            ]
+
+        else:
+
+            stemmed_tokens = filtered_tokens
+
+        st.markdown("### Step 4: Stemming")
+
+        st.write(stemmed_tokens)
+
+        # STEP 5: SIMPLE LEMMATIZATION
+
+        if perform_lemmatization:
+
+            simple_lemma_rules = {
+                "children": "child",
+                "mice": "mouse",
+                "feet": "foot",
+                "better": "good",
+                "worse": "bad"
+            }
+
+            lemmatized_tokens = [
+                simple_lemma_rules.get(
+                    word,
+                    word
+                )
+                for word in stemmed_tokens
+            ]
+
+            st.markdown(
+                "### Step 5: Simple Lemmatization"
+            )
+
+            st.write(lemmatized_tokens)
+
+            final_tokens = lemmatized_tokens
+
+        else:
+
+            final_tokens = stemmed_tokens
+
+        # STEP 6: BAG OF WORDS
+
+        st.markdown("### Step 6: Bag of Words")
+
+        vocabulary = sorted(
+            set(final_tokens)
+        )
+
+        frequencies = Counter(
+            final_tokens
+        )
+
+        bow_df = pd.DataFrame({
+            "Word": vocabulary,
+            "Frequency": [
+                frequencies[word]
+                for word in vocabulary
+            ]
+        })
+
+        st.dataframe(
+            bow_df,
+            width="stretch"
+        )
+
+        # STEP 7: NUMERICAL VECTOR
+
+        st.markdown("### Step 7: Numerical Vector")
+
+        bow_vector = [
+            frequencies[word]
+            for word in vocabulary
+        ]
+
+        st.write("Vocabulary:")
+
+        st.code(str(vocabulary))
+
+        st.write("Bag of Words Vector:")
+
+        st.code(str(bow_vector))
+
+        if vocabulary:
+
+            st.bar_chart(
+                bow_df.set_index("Word")
+            )
+
+        st.success(
+            "NLP pipeline executed successfully!"
+        )
+
+
+# ============================================================
+# MODULE 4: AI CONCEPTS AND QUIZ
+# ============================================================
+
+elif app_mode == "📚 AI Concepts & Quiz":
+
+    section_header(
+        "AI Concepts Explorer",
+        "Understand foundational AI concepts and test your knowledge."
+    )
+
+    topic = st.selectbox(
+        "Choose a topic:",
+        [
+            "Artificial Intelligence",
+            "Machine Learning",
+            "Computer Vision",
+            "Natural Language Processing",
+            "Classification",
+            "Training and Testing Data",
+            "AI Ethics"
+        ]
+    )
+
+    concepts = {
+
+        "Artificial Intelligence": (
+            "Artificial Intelligence is the ability of machines "
+            "to perform tasks that typically require human intelligence."
+        ),
+
+        "Machine Learning": (
+            "Machine Learning is a subset of AI where computers "
+            "learn patterns from data instead of being explicitly "
+            "programmed for every situation."
+        ),
+
+        "Computer Vision": (
+            "Computer Vision enables computers to interpret "
+            "and analyze images and videos."
+        ),
+
+        "Natural Language Processing": (
+            "NLP enables computers to process, analyze, and "
+            "understand human language."
+        ),
+
+        "Classification": (
+            "Classification is a supervised machine learning "
+            "task in which an input is assigned to a predefined "
+            "category or class."
+        ),
+
+        "Training and Testing Data": (
+            "Training data is used to teach a model. Testing "
+            "data evaluates how well the trained model performs "
+            "on previously unseen examples."
+        ),
+
+        "AI Ethics": (
+            "AI ethics focuses on fairness, privacy, transparency, "
+            "accountability, and responsible AI development."
+        )
+    }
+
+    st.markdown("## 📖 Concept Explanation")
+
+    st.markdown(
+        f"""
+        <div class="section-card">
+            <h3>{topic}</h3>
+            <p>{concepts[topic]}</p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+    st.markdown("## 🧠 Knowledge Quiz")
+
+    questions = [
+        {
+            "question": "Which field allows computers to understand images?",
+            "options": [
+                "NLP",
+                "Computer Vision",
+                "Spreadsheet Analysis",
+                "Database Management"
+            ],
+            "answer": "Computer Vision"
+        },
+        {
+            "question": "What is the purpose of tokenization?",
+            "options": [
+                "Convert text into smaller units",
+                "Increase image brightness",
+                "Train a camera",
+                "Remove all numbers"
+            ],
+            "answer": "Convert text into smaller units"
+        },
+        {
+            "question": "Which technique detects edges in images?",
+            "options": [
+                "Bag of Words",
+                "Stop Word Removal",
+                "Canny Edge Detection",
+                "Stemming"
+            ],
+            "answer": "Canny Edge Detection"
+        },
+        {
+            "question": "What is a classification model?",
+            "options": [
+                "A model that groups inputs into classes",
+                "A model that only edits images",
+                "A text formatting tool",
+                "A file compression algorithm"
+            ],
+            "answer": "A model that groups inputs into classes"
+        }
+    ]
+
+    for index, question in enumerate(questions):
+
+        st.markdown(
+            f"**Q{index + 1}. {question['question']}**"
+        )
+
+        selected = st.radio(
+            "Select your answer:",
+            question["options"],
+            key=f"quiz_{index}"
+        )
+
+        if st.button(
+            "Check Answer",
+            key=f"check_{index}"
+        ):
+
+            if selected == question["answer"]:
+
+                st.success("Correct! 🎉")
+
+            else:
+
+                st.error(
+                    f"Incorrect. Correct answer: "
+                    f"{question['answer']}"
+                )
+
+
+# ============================================================
+# FOOTER
+# ============================================================
+
+st.markdown("---")
 
 st.markdown(
     """
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
-    :root {
-        --ink: #17231e;
-        --muted: #64736a;
-        --paper: #f5f7f2;
-        --green: #176d52;
-        --lime: #d3ef74;
-        --line: #dce4da;
-    }
-    html, body, [class*="css"] { font-family: 'Manrope', sans-serif; }
-    .stApp { background: var(--paper); color: var(--ink); }
-    [data-testid="stSidebar"] { background: #e9eee6; border-right: 1px solid var(--line); }
-    [data-testid="stSidebar"] > div:first-child { padding-top: 1.8rem; }
-    .brand { font-size: 1.08rem; font-weight: 800; letter-spacing: 0; color: var(--ink); }
-    .brand-mark { display: inline-block; margin-right: .4rem; color: var(--green); }
-    .eyebrow { color: var(--green); font: 500 .75rem 'DM Mono', monospace; text-transform: uppercase; letter-spacing: 0; }
-    .page-title { color: var(--ink); font-size: 2.45rem; line-height: 1.13; font-weight: 800; margin: .35rem 0 .45rem; }
-    .page-intro { color: var(--muted); font-size: 1rem; margin-bottom: 1.6rem; }
-    .hero { background: #183b30; color: #f4f8ed; border-radius: 8px; padding: 2rem 2.2rem; margin: .4rem 0 1.5rem; }
-    .hero h1 { font-size: 2.35rem; line-height: 1.13; margin: .35rem 0 .65rem; color: #f4f8ed; }
-    .hero p { color: #d4dfd5; max-width: 690px; margin-bottom: 0; }
-    .hero .eyebrow { color: var(--lime); }
-    .panel { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 1.2rem 1.35rem; min-height: 130px; }
-    .panel h3 { font-size: 1.05rem; color: var(--ink); margin: .25rem 0 .5rem; }
-    .panel p { color: var(--muted); font-size: .92rem; margin: 0; }
-    .sign-word { font-size: 2.1rem; line-height: 1.2; font-weight: 800; color: var(--green); margin: .25rem 0 .65rem; }
-    .stat-value { font-size: 1.8rem; font-weight: 800; color: var(--ink); }
-    .stat-label { color: var(--muted); font-size: .83rem; }
-    .note { border-left: 3px solid var(--green); background: #e8f0e8; padding: .8rem 1rem; color: #33463b; border-radius: 0 6px 6px 0; }
-    div[data-testid="stMetric"] { background: #fff; border: 1px solid var(--line); padding: .8rem 1rem; border-radius: 8px; }
-    .stButton > button { border-radius: 6px; font-weight: 700; }
-    .stButton > button[kind="primary"] { background: var(--green); border-color: var(--green); }
-    hr { border-color: var(--line); }
-    </style>
+    <div style="text-align:center; color:#6b7280;">
+        <p><strong>CBSE Class 12 Artificial Intelligence Lab</strong></p>
+        <p>Educational Project | Computer Vision + NLP</p>
+        <p>Built with Python, Streamlit, OpenCV, and MediaPipe</p>
+    </div>
     """,
-    unsafe_allow_html=True,
+    unsafe_allow_html=True
 )
-
-if "completed_tasks" not in st.session_state:
-    st.session_state.completed_tasks = set()
-if "practice_score" not in st.session_state:
-    st.session_state.practice_score = 0
-if "practice_attempts" not in st.session_state:
-    st.session_state.practice_attempts = 0
-if "practice_sign" not in st.session_state:
-    st.session_state.practice_sign = random.choice(list(SIGNS))
-if "practice_checked" not in st.session_state:
-    st.session_state.practice_checked = False
-
-
-def mark_complete(task):
-    st.session_state.completed_tasks.add(task)
-
-
-def page_heading(eyebrow, title, intro):
-    st.markdown(f'<div class="eyebrow">{eyebrow}</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="page-title">{title}</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="page-intro">{intro}</div>', unsafe_allow_html=True)
-
-
-with st.sidebar:
-    st.markdown('<div class="brand"><span class="brand-mark">✳</span>Sign Language Studio</div>', unsafe_allow_html=True)
-    st.caption("A practical learning space")
-    st.divider()
-    page = st.radio("WORKSPACE", NAV_ITEMS, label_visibility="visible")
-    st.divider()
-    st.caption("LEARNING TRACK")
-    st.markdown("**American Sign Language · ASL**")
-    st.caption("Sign languages vary by region and community. This starter library focuses on ASL.")
-    st.progress(len(st.session_state.completed_tasks) / 5, text=f"{len(st.session_state.completed_tasks)} of 5 tasks complete")
-
-
-if page == "Overview":
-    st.markdown(
-        '<div class="hero"><div class="eyebrow">Your sign-language workspace</div>'
-        '<h1>Learn to sign.<br>Build understanding.</h1>'
-        '<p>Explore everyday ASL signs, practice recall, and experiment with the computer-vision ideas behind gesture tools.</p></div>',
-        unsafe_allow_html=True,
-    )
-    metric_a, metric_b, metric_c = st.columns(3)
-    metric_a.metric("Signs in your library", len(SIGNS))
-    metric_b.metric("Practice accuracy", f"{round(100 * st.session_state.practice_score / max(st.session_state.practice_attempts, 1))}%")
-    metric_c.metric("Learning tasks", f"{len(st.session_state.completed_tasks)} / 5")
-
-    st.subheader("Choose a starting point")
-    cols = st.columns(3)
-    cards = [
-        ("01 / Learn", "Sign library", "Browse useful everyday signs with step-by-step movement cues."),
-        ("02 / Practice", "Recall studio", "Use short recognition rounds to strengthen what you remember."),
-        ("03 / Explore", "Camera lab", "See how grayscale, thresholds, and edges transform an image."),
-    ]
-    for column, (eyebrow, title, description) in zip(cols, cards):
-        with column:
-            st.markdown(f'<div class="panel"><div class="eyebrow">{eyebrow}</div><h3>{title}</h3><p>{description}</p></div>', unsafe_allow_html=True)
-    st.write("")
-    st.markdown('<div class="note">A camera image processor is not a sign-language translator. Automatic sign recognition requires a trained model and broader language context.</div>', unsafe_allow_html=True)
-
-
-elif page == "Sign library":
-    page_heading("SIGN LIBRARY / ASL", "Everyday signs", "Browse a small starter set, then practice the movement at a comfortable pace.")
-    categories = ["All signs"] + sorted({entry["category"] for entry in SIGNS.values()})
-    category = st.selectbox("Filter by topic", categories)
-    available = [name for name, info in SIGNS.items() if category == "All signs" or info["category"] == category]
-    selected_sign = st.selectbox("Choose a sign", available)
-    info = SIGNS[selected_sign]
-    left, right = st.columns([1, 1.35])
-    with left:
-        st.markdown(f'<div class="panel"><div class="eyebrow">{info["category"]} / ASL</div><div class="sign-word">{selected_sign}</div><p>{info["description"]}</p></div>', unsafe_allow_html=True)
-    with right:
-        st.subheader("Movement cue")
-        st.write(info["tip"])
-        st.caption("Practice in front of a mirror if that is comfortable. Handshape, movement, location, and facial expression can all matter.")
-        if st.button("Mark sign library explored", type="primary"):
-            mark_complete("library")
-            st.success("Library task complete.")
-    st.info("ASL is a full language with its own grammar, not a word-for-word version of English. These short descriptions are introductory memory cues, not a substitute for learning with Deaf ASL users or qualified instructors.")
-
-
-elif page == "Practice":
-    page_heading("PRACTICE / RECALL", "Make it stick", "Read a movement cue and choose the matching sign. You can start a fresh round at any time.")
-    current_sign = st.session_state.practice_sign
-    st.markdown(f'<div class="panel"><div class="eyebrow">What sign is this?</div><h3>{SIGNS[current_sign]["description"]}</h3><p>{SIGNS[current_sign]["tip"]}</p></div>', unsafe_allow_html=True)
-    choices = ["Choose a sign"] + sorted(SIGNS)
-    answer = st.selectbox("Your answer", choices, key="practice_answer")
-    check_col, next_col, score_col = st.columns([1, 1, 2])
-    with check_col:
-        check_answer = st.button("Check answer", type="primary", disabled=st.session_state.practice_checked)
-    with next_col:
-        next_round = st.button("New round")
-    with score_col:
-        st.metric("Correct", f'{st.session_state.practice_score} / {st.session_state.practice_attempts}')
-
-    if check_answer:
-        st.session_state.practice_attempts += 1
-        st.session_state.practice_checked = True
-        if answer == current_sign:
-            st.session_state.practice_score += 1
-            mark_complete("practice")
-            st.success("That's right. Nice recall.")
-        else:
-            st.warning(f"The sign was {current_sign}. Review its movement cue, then try another round.")
-    if st.session_state.practice_checked:
-        st.caption(f'Answer: {current_sign} · {SIGNS[current_sign]["category"]}')
-    if next_round:
-        st.session_state.practice_sign = random.choice([name for name in SIGNS if name != current_sign])
-        st.session_state.practice_checked = False
-        st.session_state.practice_answer = "Choose a sign"
-        st.rerun()
-
-
-elif page == "Camera lab":
-    page_heading("COMPUTER VISION / LAB", "Image processing bench", "Try classic vision operations on a photo. This lab does not identify or translate signs.")
-    source = st.radio("Image source", ["Upload an image", "Use camera"], horizontal=True)
-    image_file = st.file_uploader("Choose an image", type=["jpg", "jpeg", "png"]) if source == "Upload an image" else st.camera_input("Capture a hand shape or any other image")
-    if image_file is not None:
-        image_bytes = np.frombuffer(image_file.getvalue(), dtype=np.uint8)
-        image = cv2.imdecode(image_bytes, cv2.IMREAD_COLOR)
-        if image is None:
-            st.error("That image could not be decoded. Try a JPG or PNG file.")
-        else:
-            tool_col, preview_col = st.columns([1, 2])
-            with tool_col:
-                operation = st.selectbox("Processing operation", ["Grayscale", "Edge detection", "Threshold", "Blur"])
-                if operation == "Edge detection":
-                    edge_strength = st.slider("Edge sensitivity", 20, 200, 90, 5)
-                elif operation == "Threshold":
-                    threshold = st.slider("Brightness threshold", 0, 255, 127)
-                elif operation == "Blur":
-                    blur_size = st.slider("Blur strength", 3, 21, 7, 2)
-            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            if operation == "Grayscale":
-                result = gray
-            elif operation == "Edge detection":
-                result = cv2.Canny(gray, edge_strength, edge_strength * 2)
-            elif operation == "Threshold":
-                _, result = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY)
-            else:
-                result = cv2.GaussianBlur(image, (blur_size, blur_size), 0)
-                result = cv2.cvtColor(result, cv2.COLOR_BGR2RGB)
-            with preview_col:
-                original_col, result_col = st.columns(2)
-                original_col.image(cv2.cvtColor(image, cv2.COLOR_BGR2RGB), caption="Original", width="stretch")
-                result_col.image(result, caption=operation, width="stretch")
-                st.caption(f"Image dimensions: {image.shape[1]} × {image.shape[0]} pixels")
-            if st.button("Mark vision lab explored", type="primary"):
-                mark_complete("vision")
-                st.success("Vision lab task complete.")
-    else:
-        st.markdown('<div class="panel"><div class="eyebrow">No image loaded</div><h3>Bring an image to the bench</h3><p>Use a JPG or PNG, or capture one with your camera, to compare classic image-processing operations.</p></div>', unsafe_allow_html=True)
-
-
-elif page == "Text tools":
-    page_heading("LANGUAGE / TEXT TOOLS", "Phrase & fingerspelling", "Explore a phrase as text and see its letter-by-letter fingerspelling sequence.")
-    phrase = st.text_area("Type a short phrase", "Hello, thank you!", max_chars=240)
-    cleaned = re.sub(r"[^A-Za-z0-9' ]", "", phrase).upper()
-    words = cleaned.split()
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.markdown('<div class="panel"><div class="eyebrow">Fingerspelling text preview</div><h3>Letters, not a signed sentence</h3><p>This is a text representation of the English letters. Natural ASL translation needs grammar and context.</p></div>', unsafe_allow_html=True)
-        st.code("   |   ".join(" ".join(word) for word in words) if words else "Type a phrase to begin")
-    with col_b:
-        st.markdown('<div class="panel"><div class="eyebrow">Phrase snapshot</div><h3>Quick text stats</h3><p>Useful for exploring how language tools split and count text.</p></div>', unsafe_allow_html=True)
-        st.metric("Words", len(words))
-        st.metric("Characters", len(phrase))
-    st.subheader("Word frequency")
-    frequencies = {}
-    for word in words:
-        frequencies[word] = frequencies.get(word, 0) + 1
-    if frequencies:
-        st.bar_chart(frequencies)
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(["word", "frequency"])
-        writer.writerows(frequencies.items())
-        st.download_button("Download word counts as CSV", output.getvalue(), "phrase-word-counts.csv", "text/csv")
-    if st.button("Mark text tools explored", type="primary"):
-        mark_complete("text")
-        st.success("Text tools task complete.")
-
-
-else:
-    page_heading("LEARNING MAP / DOMAINS", "A broader view of signing", "Connect language learning with access, technology, and the people who shape a living language.")
-    domain_rows = [
-        ("Language & culture", "ASL vocabulary, grammar, regional variation, and Deaf culture."),
-        ("Computer vision", "Pixels, lighting, framing, and image features used in vision systems."),
-        ("Language technology", "Text processing and why written English is not a direct translation of ASL."),
-        ("Accessibility & ethics", "Consent, representation, privacy, and the limits of automated interpretation."),
-    ]
-    for domain, description in domain_rows:
-        st.markdown(f'<div class="panel"><div class="eyebrow">LEARNING DOMAIN</div><h3>{domain}</h3><p>{description}</p></div>', unsafe_allow_html=True)
-        st.write("")
-    st.subheader("Starter tasks")
-    task_list = [
-        ("library", "Explore the ASL sign library"),
-        ("practice", "Get a practice question correct"),
-        ("vision", "Process an image in the camera lab"),
-        ("text", "Explore phrase and fingerspelling tools"),
-        ("reflection", "Review technology limits and accessibility"),
-    ]
-    for task_id, label in task_list:
-        col_label, col_button = st.columns([4, 1])
-        col_label.write(("✓ " if task_id in st.session_state.completed_tasks else "○ ") + label)
-        if task_id == "reflection" and task_id not in st.session_state.completed_tasks:
-            if col_button.button("Complete", key="complete_reflection"):
-                mark_complete(task_id)
-                st.rerun()
-    st.info("Good sign-language technology is developed with Deaf communities, tested across real signing variation, and clear about uncertainty. Automatic recognition is not included in this demo.")
