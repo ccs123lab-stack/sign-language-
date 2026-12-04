@@ -1,4 +1,5 @@
 streamlit
-numpy>=2,<3
-opencv-python-headless
-mediapipe==0.10.35
+opencv-python
+mediapipe
+numpy
+pillow
