@@ -125,6 +125,10 @@ def load_hand_detector():
     if mp is None:
         return None
     try:
+        if not hasattr(mp, "solutions") or not hasattr(mp.solutions, "hands"):
+            # MediaPipe 1.x removed legacy mp.solutions. This CBSE app uses
+            # mediapipe.solutions.hands, so requirements.txt pins 0.10.35.
+            return None
         return mp.solutions.hands.Hands(
             static_image_mode=False,     # live tracking mode for a real-time camera
             max_num_hands=1,             # one hand keeps the CBSE project simple
@@ -614,6 +618,12 @@ def main() -> None:
 
     detection_mode = render_sidebar()
     hands = load_hand_detector()
+    if mp is not None and hands is None:
+        st.error(
+            "MediaPipe is installed, but this app needs `mediapipe==0.10.35` "
+            "for `mediapipe.solutions.hands`. Run `pip install mediapipe==0.10.35` "
+            "(Python 3.10/3.11 recommended) or reinstall requirements.txt."
+        )
 
     tab1, tab2 = st.tabs(["Sign Language Detector", "Rock-Paper-Scissors vs. PC"])
     with tab1:
