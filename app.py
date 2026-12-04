@@ -54,12 +54,18 @@ else:
 # ---------------------------------------------------------------------------
 SIMPLE_CSS = """
 <style>
-.block-container { padding-top: 1rem; }
-.cbse-box { border: 1px solid #d9d9d9; border-radius: 8px; padding: 1rem; background: #fff; }
-.result-box { border: 2px solid #4f7cff; border-radius: 8px; padding: 1rem; text-align: center;
-              font-size: 1.35rem; font-weight: 700; background: #f7f9ff; margin: .5rem 0; }
-.score-box { border: 1px solid #d9d9d9; border-radius: 8px; padding: .8rem; text-align: center; background: #fff; }
-video, img { border-radius: 8px; }
+/* Low-polish, old-type classroom UI: plain text, square borders, no animation. */
+html, body, [class*="css"], button, input, textarea {
+    font-family: "Times New Roman", Times, serif !important;
+}
+.block-container { padding-top: 1rem; max-width: 1100px; }
+h1, h2, h3, h4 { font-family: "Times New Roman", Times, serif !important; font-weight: 700; }
+.cbse-box { border: 1px solid #000; border-radius: 0; padding: 1rem; background: #fff; box-shadow: none; }
+.result-box { border: 1px solid #000; border-radius: 0; padding: .8rem; text-align: left;
+              font-size: 1.1rem; font-weight: 400; background: #fff; margin: .5rem 0; box-shadow: none; }
+.score-box { border: 1px solid #000; border-radius: 0; padding: .8rem; text-align: center; background: #fff; box-shadow: none; }
+video, img { border-radius: 0; }
+button, [role="button"] { border-radius: 0 !important; box-shadow: none !important; }
 </style>
 """
 
