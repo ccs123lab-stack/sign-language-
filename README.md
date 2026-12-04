@@ -1,21 +1,20 @@
-# Sign Language Studio
+# CBSE Class 12 AI Practical — Sign Language + Rock-Paper-Scissors
 
-A clean, single-file Streamlit app.
+Single-file, lightweight Streamlit app. **Subject Code 843**. **LIVE camera** (OpenCV `VideoCapture` + `st.empty` + `st.fragment`); **not take photo**. No external `.h5` / `.pkl` model downloads.
 
 ```bash
-pip install -r requirements.txt
+pip install streamlit opencv-python mediapipe numpy pillow
 streamlit run app.py
 ```
 
-## What's inside
-- **Signs**: a starter set of American Sign Language signs.
-- **Rock · Paper · Scissors**: play against the computer with your camera.
-  - rock = closed fist ✊
-  - paper = open palm ✋
-  - scissors = index + middle finger ✌️
-  - Hand-shape detection uses MediaPipe when installed; a manual fallback is always available.
+Local URL: **http://localhost:8501**
 
-A camera image processor is **not** a sign-language translator.
+## What's inside
+- **Sign Language Detector**: live webcam, MediaPipe 21 hand landmarks, basic signs + best-effort A-Z, Sentence Builder.
+- **Rock-Paper-Scissors vs. PC**: live camera, rock=fist, paper=open palm, scissors=peace sign; PC random; scoreboard; Play Round / Capture Move.
+- `PRACTICAL_FILE_SYNOPSIS.md`: CBSE synopsis + 5 viva questions.
+
+Grant webcam permission. One hand, good lighting, plain background, hold still. Not a full ASL translator; J/Z need motion.
 
 ## Deploy on Streamlit Community Cloud
-Point it at this repo with main file `app.py`. `requirements.txt` lists the dependencies.
+`app.py`, branch `main`, `requirements.txt`. On Linux add `packages.txt` with `libgl1` + `libglib2.0-0` if needed.
