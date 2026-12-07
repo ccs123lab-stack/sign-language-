@@ -133,7 +133,7 @@ def load_hand_detector():
     try:
         if not hasattr(mp, "solutions") or not hasattr(mp.solutions, "hands"):
             # MediaPipe 1.x removed legacy mp.solutions. This CBSE app uses
-            # mediapipe.solutions.hands, so requirements.txt pins 0.10.35.
+            # mediapipe.solutions.hands, so requirements.txt pins 0.10.18.
             return None
         return mp.solutions.hands.Hands(
             static_image_mode=False,     # live tracking mode for a real-time camera
@@ -626,8 +626,8 @@ def main() -> None:
     hands = load_hand_detector()
     if mp is not None and hands is None:
         st.error(
-            "MediaPipe is installed, but this app needs `mediapipe==0.10.35` "
-            "for `mediapipe.solutions.hands`. Run `pip install mediapipe==0.10.35` "
+            "MediaPipe is installed, but this app needs `mediapipe==0.10.18` "
+            "for `mediapipe.solutions.hands`. Run `pip install mediapipe==0.10.18` "
             "(Python 3.10/3.11 recommended) or reinstall requirements.txt."
         )
 

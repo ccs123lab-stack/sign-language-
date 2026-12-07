@@ -1,5 +1,6 @@
-streamlit
-opencv-python
-mediapipe==0.10.35
-numpy
+streamlit==1.37.1
+opencv-contrib-python==4.11.0.86
+mediapipe==0.10.18
+numpy==1.26.4
 pillow
+protobuf==4.25.9
