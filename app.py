@@ -26,6 +26,7 @@ Not a full ASL translator, not a commercial medical device.
 # ---------------------------------------------------------------------------
 # Imports
 # ---------------------------------------------------------------------------
+import os
 import random
 from typing import Dict, List, Optional, Tuple
 
@@ -47,6 +48,21 @@ except Exception as exc:
     MP_IMPORT_ERROR = str(exc)
 else:
     MP_IMPORT_ERROR = ""
+
+MP_DETECTOR_ERROR = ""
+
+# Vendored MediaPipe Tasks model. No internet/model download is needed at run time.
+MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hand_landmarker.task")
+
+# Hand skeleton connections. Same 21-landmark order used by MediaPipe Hands.
+HAND_CONNECTIONS = [
+    (0, 1), (1, 2), (2, 3), (3, 4),       # thumb
+    (0, 5), (5, 6), (6, 7), (7, 8),       # index
+    (5, 9), (9, 10), (10, 11), (11, 12),  # middle
+    (9, 13), (13, 14), (14, 15), (15, 16),# ring
+    (13, 17), (17, 18), (18, 19), (19, 20),# pinky
+    (0, 17),                              # palm
+]
 
 
 # ---------------------------------------------------------------------------
@@ -127,21 +143,43 @@ def fragment(**kwargs):
 # ---------------------------------------------------------------------------
 @st.cache_resource(show_spinner=False)
 def load_hand_detector():
-    """Load MediaPipe Hands once. Returns None if MediaPipe is unavailable."""
+    """
+    Load MediaPipe Tasks HandLandmarker once.
+
+    Works with current MediaPipe (including Python 3.14 Streamlit Cloud).
+    Uses a vendored `hand_landmarker.task`; no runtime model download.
+    """
+    global MP_DETECTOR_ERROR
     if mp is None:
+        MP_DETECTOR_ERROR = MP_IMPORT_ERROR or "mediapipe is not installed"
         return None
     try:
-        if not hasattr(mp, "solutions") or not hasattr(mp.solutions, "hands"):
-            # MediaPipe 1.x removed legacy mp.solutions. This CBSE app uses
-            # mediapipe.solutions.hands, so requirements.txt pins 0.10.18.
+        if not os.path.exists(MODEL_PATH):
+            MP_DETECTOR_ERROR = f"Missing vendored model: {MODEL_PATH}"
             return None
-        return mp.solutions.hands.Hands(
-            static_image_mode=False,     # live tracking mode for a real-time camera
-            max_num_hands=1,             # one hand keeps the CBSE project simple
-            min_detection_confidence=0.5,
+
+        # MediaPipe Tasks API. Legacy `mp.solutions` is not required.
+        from mediapipe.tasks import python as mp_python
+        from mediapipe.tasks.python import vision
+
+        base_options = mp_python.BaseOptions(model_asset_path=MODEL_PATH)
+        options = vision.HandLandmarkerOptions(
+            base_options=base_options,
+            running_mode=vision.RunningMode.IMAGE,
+            num_hands=1,                         # one hand keeps it simple/fast
+            min_hand_detection_confidence=0.5,
+            min_hand_presence_confidence=0.5,
             min_tracking_confidence=0.5,
         )
-    except Exception:
+        detector = vision.HandLandmarker.create_from_options(options)
+        MP_DETECTOR_ERROR = ""
+        return detector
+    except Exception as exc:
+        MP_DETECTOR_ERROR = str(exc)
+        try:
+            print(f"MediaPipe HandLandmarker could not start: {exc}")
+        except Exception:
+            pass
         return None
 
 
@@ -332,6 +370,43 @@ def classify_rps(lm, states: Dict[str, bool]) -> str:
     return "rock"
 
 
+def draw_landmarks(annotated_rgb: np.ndarray, lm) -> None:
+    """Draw simple 21-point hand skeleton on an RGB image using OpenCV."""
+    h, w = annotated_rgb.shape[:2]
+    points = [(int(p.x * w), int(p.y * h)) for p in lm]
+    for a, b in HAND_CONNECTIONS:
+        if a < len(points) and b < len(points):
+            cv2.line(annotated_rgb, points[a], points[b], (0, 0, 255), 2)
+    for x, y in points:
+        cv2.circle(annotated_rgb, (x, y), 3, (0, 255, 0), -1)
+
+
+def extract_landmarks(hands, rgb_image: np.ndarray):
+    """
+    Return a list of 21 landmarks for one hand, or None.
+
+    Supports current MediaPipe Tasks and, if present, legacy MediaPipe Solutions.
+    """
+    rgb_image = np.ascontiguousarray(rgb_image.astype(np.uint8))
+
+    # Current MediaPipe Tasks API.
+    if hasattr(hands, "detect"):
+        mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_image)
+        results = hands.detect(mp_image)
+        if getattr(results, "hand_landmarks", None):
+            return results.hand_landmarks[0]
+        return None
+
+    # Backwards compatibility for older MediaPipe `solutions` builds.
+    if hasattr(hands, "process"):
+        results = hands.process(rgb_image)
+        if getattr(results, "multi_hand_landmarks", None):
+            return results.multi_hand_landmarks[0].landmark
+        return None
+
+    return None
+
+
 def analyse_image(rgb_image: np.ndarray, hands, mode: str = "basic") -> Tuple[np.ndarray, str, Dict[str, bool], bool]:
     """Detect one hand, draw landmarks, classify label. Returns annotated RGB + label + states + hand_found."""
     annotated = rgb_image.copy()
@@ -341,21 +416,16 @@ def analyse_image(rgb_image: np.ndarray, hands, mode: str = "basic") -> Tuple[np
         return annotated, "MediaPipe/OpenCV not installed", empty, False
 
     try:
-        results = hands.process(rgb_image)
+        lm = extract_landmarks(hands, rgb_image)
     except Exception as exc:
         return annotated, f"Detection error: {exc}", empty, False
 
-    if not results.multi_hand_landmarks:
+    if lm is None or len(lm) < 21:
         return annotated, "No hand found", empty, False
 
-    hand_landmarks = results.multi_hand_landmarks[0]
-    lm = hand_landmarks.landmark
     states = finger_states(lm)
-
     try:
-        mp.solutions.drawing_utils.draw_landmarks(
-            annotated, hand_landmarks, mp.solutions.hands.HAND_CONNECTIONS
-        )
+        draw_landmarks(annotated, lm)
     except Exception:
         pass
 
@@ -625,10 +695,12 @@ def main() -> None:
     detection_mode = render_sidebar()
     hands = load_hand_detector()
     if mp is not None and hands is None:
+        detail = MP_DETECTOR_ERROR or "unknown MediaPipe Tasks error"
         st.error(
-            "MediaPipe is installed, but this app needs `mediapipe==0.10.18` "
-            "for `mediapipe.solutions.hands`. Run `pip install mediapipe==0.10.18` "
-            "(Python 3.10/3.11 recommended) or reinstall requirements.txt."
+            "MediaPipe is installed, but `HandLandmarker` could not start. "
+            "Check that `hand_landmarker.task` is pushed beside `app.py`, "
+            "or check the Streamlit logs. "
+            f"Details: {detail}"
         )
 
     tab1, tab2 = st.tabs(["Sign Language Detector", "Rock-Paper-Scissors vs. PC"])
