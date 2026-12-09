@@ -1,10 +1,8 @@
+import sys
 import threading
+import traceback
 
-import av
-import mediapipe as mp
 import streamlit as st
-from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
-
 
 st.set_page_config(
     page_title="HandTalk | Class XII AI Project",
@@ -25,9 +23,48 @@ st.info(
     "facial expressions and context."
 )
 
-mp_hands = mp.solutions.hands
-mp_draw = mp.solutions.drawing_utils
+# ------------------------- Safe optional imports -----------------------------
+# Render diagnostics instead of replacing the whole app with Streamlit's
+# generic "Oh no / Error running app" page when a dependency is incompatible.
+MP_IMPORT_ERROR = ""
+try:
+    import mediapipe as mp
+except Exception as exc:  # pragma: no cover
+    mp = None
+    MP_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+    print(traceback.format_exc())
 
+WEBRTC_IMPORT_ERROR = ""
+try:
+    from streamlit_webrtc import VideoProcessorBase, webrtc_streamer
+except Exception as exc:  # pragma: no cover
+    VideoProcessorBase = object
+    webrtc_streamer = None
+    WEBRTC_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+    print(traceback.format_exc())
+
+CV2_IMPORT_ERROR = ""
+try:
+    import cv2  # noqa: F401
+except Exception as exc:  # pragma: no cover
+    CV2_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+
+PYARROW_IMPORT_ERROR = ""
+try:
+    import pyarrow  # noqa: F401
+except Exception as exc:  # pragma: no cover
+    PYARROW_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
+
+try:
+    mp_hands = mp.solutions.hands if mp is not None else None
+    mp_draw = mp.solutions.drawing_utils if mp is not None else None
+except Exception as exc:  # pragma: no cover
+    mp_hands = None
+    mp_draw = None
+    MP_IMPORT_ERROR = MP_IMPORT_ERROR or f"{type(exc).__name__}: {exc}"
+    print(traceback.format_exc())
+
+# ------------------------- Sign classification -------------------------------
 
 def classify_pose(hand):
     """Simple geometric rules; this is not a trained ML classifier."""
@@ -69,8 +106,11 @@ class HandTalkProcessor(VideoProcessorBase):
             min_tracking_confidence=0.55,
         )
 
-    def recv(self, frame: av.VideoFrame) -> av.VideoFrame:
-        # Use MediaPipe's own drawing utilities; no OpenCV import is needed.
+    def recv(self, frame):
+        # `av` is imported here so diagnostic rendering still works if absent.
+        import numpy as np
+
+        # Use MediaPipe's own drawing utilities; no direct OpenCV import needed.
         image = frame.to_ndarray(format="rgb24")
 
         with self.hands_lock:
@@ -80,64 +120,119 @@ class HandTalkProcessor(VideoProcessorBase):
             hand = result.multi_hand_landmarks[0]
             label = classify_pose(hand)
 
-            mp_draw.draw_landmarks(
-                image,
-                hand,
-                mp_hands.HAND_CONNECTIONS,
-            )
+            try:
+                mp_draw.draw_landmarks(
+                    image,
+                    hand,
+                    mp_hands.HAND_CONNECTIONS,
+                )
+            except Exception as exc:
+                print(f"Could not draw landmarks: {exc}")
 
             # Draw a small label using Pillow, avoiding cv2 and libGL.
             try:
                 from PIL import Image, ImageDraw
+
                 pil_image = Image.fromarray(image)
                 draw = ImageDraw.Draw(pil_image)
                 draw.rounded_rectangle((8, 8, 260, 48), radius=7, fill=(30, 30, 30))
                 draw.text((18, 19), label, fill=(255, 255, 255))
-                image = __import__("numpy").asarray(pil_image)
+                image = np.asarray(pil_image)
             except Exception:
                 pass
+
+        import av
 
         return av.VideoFrame.from_ndarray(image, format="rgb24")
 
 
-st.subheader("Live camera detection")
-st.write("Press START and allow camera permission in your browser.")
+# ------------------------------ Main app ------------------------------------
+try:
+    st.subheader("Live camera detection")
+    st.write("Press START and allow camera permission in your browser.")
 
-webrtc_streamer(
-    key="handtalk-live",
-    video_processor_factory=HandTalkProcessor,
-    media_stream_constraints={"video": True, "audio": False},
-    rtc_configuration={
-        "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
-    },
-    async_processing=True,
-)
+    if webrtc_streamer is None:
+        st.error("Streamlit-WebRTC could not be imported.")
+        st.code(WEBRTC_IMPORT_ERROR)
+    elif mp_hands is None or mp_draw is None:
+        st.error("MediaPipe `solutions.hands` could not be loaded.")
+        st.code(MP_IMPORT_ERROR or "No MediaPipe Hands module")
+    elif PYARROW_IMPORT_ERROR:
+        st.error("PyArrow could not be imported; Streamlit custom components need it.")
+        st.code(PYARROW_IMPORT_ERROR)
+    else:
+        try:
+            webrtc_streamer(
+                key="handtalk-live",
+                video_processor_factory=HandTalkProcessor,
+                media_stream_constraints={"video": True, "audio": False},
+                rtc_configuration={
+                    "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
+                },
+                async_processing=True,
+            )
+        except Exception as exc:
+            st.error(f"Camera component failed to start: {type(exc).__name__}: {exc}")
+            st.exception(exc)
+            print(traceback.format_exc())
 
-with st.expander("Supported demonstration poses"):
-    st.markdown(
-        "- Open palm\n"
-        "- Peace pose\n"
-        "- Pointing\n"
-        "- Thumb out\n"
-        "- Fist\n"
-        "- Three fingers\n"
-        "- Hand detected (other poses)"
-    )
+    with st.expander("Supported demonstration poses"):
+        st.markdown(
+            "- Open palm\n"
+            "- Peace pose\n"
+            "- Pointing\n"
+            "- Thumb out\n"
+            "- Fist\n"
+            "- Three fingers\n"
+            "- Hand detected (other poses)"
+        )
 
-with st.expander("How it works"):
-    st.markdown(
-        "1. The browser streams camera frames through WebRTC.\n"
-        "2. MediaPipe detects hand landmarks.\n"
-        "3. Simple landmark-position rules estimate extended fingers.\n"
-        "4. A matching pose label is displayed with the hand landmarks."
-    )
+    with st.expander("How it works"):
+        st.markdown(
+            "1. The browser streams camera frames through WebRTC.\n"
+            "2. MediaPipe detects hand landmarks.\n"
+            "3. Simple landmark-position rules estimate extended fingers.\n"
+            "4. A matching pose label is displayed with the hand landmarks."
+        )
 
-with st.expander("Limitations and privacy"):
-    st.markdown(
-        "- This uses rule-based pose recognition, not a trained model.\n"
-        "- Lighting, camera angle and hand orientation affect results.\n"
-        "- It does not translate complete signs, words or sentences.\n"
-        "- The application does not intentionally save camera frames."
-    )
+    with st.expander("Limitations and privacy"):
+        st.markdown(
+            "- This uses rule-based pose recognition, not a trained model.\n"
+            "- Lighting, camera angle and hand orientation affect results.\n"
+            "- It does not translate complete signs, words or sentences.\n"
+            "- The application does not intentionally save camera frames."
+        )
 
-st.caption("Python • Streamlit • Streamlit-WebRTC • MediaPipe")
+    with st.expander("Runtime diagnostics"):
+        versions = {
+            "python": sys.version,
+            "streamlit": getattr(st, "__version__", "unknown"),
+            "mediapipe": getattr(mp, "__version__", None) if mp is not None else None,
+            "mediapipe_error": MP_IMPORT_ERROR or None,
+            "streamlit_webrtc_error": WEBRTC_IMPORT_ERROR or None,
+            "opencv_error": CV2_IMPORT_ERROR or None,
+            "pyarrow_error": PYARROW_IMPORT_ERROR or None,
+            "mode": __import__("os").environ.get("STREAMLIT_RUNTIME_ENV", ""),
+        }
+        try:
+            import pyarrow
+
+            versions["pyarrow"] = pyarrow.__version__
+        except Exception:
+            pass
+        try:
+            import numpy as np
+
+            versions["numpy"] = np.__version__
+        except Exception:
+            pass
+        st.json(versions)
+
+    st.caption("Python • Streamlit • Streamlit-WebRTC • MediaPipe")
+
+except Exception as exc:
+    # Last-resort readable error instead of Streamlit's blank generic page.
+    st.error(f"Application error: {type(exc).__name__}: {exc}")
+    st.exception(exc)
+    st.code(traceback.format_exc())
+    print(traceback.format_exc())
