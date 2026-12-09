@@ -1,0 +1,7 @@
+sample_id,thumb,index,middle,ring,little,expected_demo_label,note
+1,0,1,1,1,1,OPEN PALM,Illustrative rule pattern; not a captured image
+2,0,1,1,0,0,PEACE POSE,Illustrative rule pattern; not a captured image
+3,0,1,0,0,0,POINTING,Illustrative rule pattern; not a captured image
+4,0,0,0,0,0,FIST,Illustrative rule pattern; not a captured image
+5,1,0,0,0,0,THUMB OUT,Illustrative rule pattern; not a captured image
+6,0,1,1,1,0,THREE FINGERS,Illustrative rule pattern; not a captured image

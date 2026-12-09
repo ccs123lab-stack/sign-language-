@@ -1,20 +1,19 @@
-# CBSE Class 12 AI Practical — Sign Language + Rock-Paper-Scissors
+# HandTalk Streamlit deployment fix
 
-Single-file, lightweight Streamlit app. **Subject Code 843**. **LIVE camera** (OpenCV `VideoCapture` + `st.empty` + `st.fragment`); **not take photo**. No external `.h5` / `.pkl` model downloads.
+## Critical: select Python 3.12 in Streamlit Cloud
+The supplied logs show Python 3.14.10. `mediapipe==0.10.21` does not provide
+a wheel for Python 3.14; its available CPython wheels include 3.9–3.12.
+`runtime.txt` does not select the Python version on Streamlit Community Cloud.
 
-```bash
-pip install streamlit opencv-python mediapipe numpy pillow
-streamlit run app.py
-```
+For an existing app, Streamlit requires deleting and redeploying to change
+the Python version:
+1. Save your app's repository, branch, entrypoint and any secrets.
+2. Delete the existing app from the Streamlit Community Cloud dashboard.
+3. Create the app again using the same repository, branch and `app.py` entrypoint.
+4. Open Advanced settings and select Python 3.12 before deploying.
+5. Keep `app.py`, `requirements.txt`, and `packages.txt` in the repository root.
 
-Local URL: **http://localhost:8501**
+`packages.txt` installs Linux libraries used by native computer-vision dependencies.
+The app does not directly import cv2; it uses MediaPipe landmark detection.
 
-## What's inside
-- **Sign Language Detector**: live webcam, MediaPipe 21 hand landmarks, basic signs + best-effort A-Z, Sentence Builder.
-- **Rock-Paper-Scissors vs. PC**: live camera, rock=fist, paper=open palm, scissors=peace sign; PC random; scoreboard; Play Round / Capture Move.
-- `PRACTICAL_FILE_SYNOPSIS.md`: CBSE synopsis + 5 viva questions.
-
-Grant webcam permission. One hand, good lighting, plain background, hold still. Not a full ASL translator; J/Z need motion.
-
-## Deploy on Streamlit Community Cloud
-`app.py`, branch `main`, `requirements.txt`. On Linux add `packages.txt` with `libgl1` + `libglib2.0-0` if needed.
+This is a rule-based static-pose classroom demo, not a complete ISL/ASL translator.
