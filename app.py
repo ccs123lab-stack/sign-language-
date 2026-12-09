@@ -101,7 +101,7 @@ BASIC_SIGNS: Dict[str, str] = {
 }
 
 RPS_MOVES = ["rock", "paper", "scissors"]
-RPS_EMOJI = {"rock": "ðŸª¨", "paper": "ðŸ“„", "scissors": "âœ‚ï¸"}
+RPS_EMOJI = {"rock": "🪨", "paper": "📄", "scissors": "✂️"}
 RPS_LABEL = {"rock": "Rock", "paper": "Paper", "scissors": "Scissors"}
 RPS_BEATS = {"rock": "scissors", "paper": "rock", "scissors": "paper"}
 
@@ -527,29 +527,53 @@ def render_sidebar() -> str:
     st.sidebar.divider()
     mode = st.sidebar.radio(
         "Detection mode",
-        ["Basic signs", "Aâ€“Z alphabet"],
-        help="Basic signs: Hello/Yes/No/Thank You/I Love You/A/B/C. Aâ€“Z: simple static letters.",
+        ["Basic signs", "A–Z alphabet"],
+        help="Basic signs: Hello/Yes/No/Thank You/I Love You/A/B/C. A–Z: simple static letters.",
     )
 
     st.sidebar.subheader("How to position your hand")
     st.sidebar.info(
         "Use one hand. Keep it inside the camera box, well lit, not too far away. "
         "Keep fingers clearly separated. Hold still for a moment.\n\n"
-        "**Rock:** closed fist â€¢ **Paper:** open palm â€¢ **Scissors:** index + middle finger.\n\n"
+        "**Rock:** closed fist • **Paper:** open palm • **Scissors:** index + middle finger.\n\n"
         "Grant webcam permission in your browser."
     )
     st.sidebar.caption("LIVE camera (OpenCV VideoCapture + st.empty); no take-photo button; no external model.")
     return mode
 
 
+def render_camera_permission_probe() -> None:
+    """
+    Browser-side camera permission test.
+
+    Unlike `cv2.VideoCapture(0)` (server webcam), Streamlit's `st.camera_input`
+    explicitly asks the USER'S BROWSER for webcam permission. This probe does
+    not replace live server video; it helps grant permission / test capture.
+    """
+    st.divider()
+    st.subheader("Camera permission / force ask")
+    st.caption("Use this if no live frame appears. Browser permission + OS permission are both required.")
+    force = st.button("Force ask camera permission", type="primary", key="force_ask_camera")
+    if force:
+        st.session_state.show_camera_permission_probe = True
+    if st.session_state.get("show_camera_permission_probe", True):
+        probe = st.camera_input(
+            "Allow camera permission / capture test",
+            key="camera_permission_probe",
+            help="Grant permission in your browser. This test frame does not replace live server camera.",
+        )
+        if probe is not None:
+            st.success("Camera permission worked; a frame was captured.")
+
+
 # ---------------------------------------------------------------------------
 # Tab 1
 # ---------------------------------------------------------------------------
 def render_sign_language_tab(hands, detection_mode: str) -> None:
-    st.subheader("Sign Language Detector â€” LIVE camera")
+    st.subheader("Sign Language Detector — LIVE camera")
     st.write("Show a hand sign to the live webcam. MediaPipe reads 21 points; simple geometry classifies it.")
 
-    media_mode = "alphabet" if detection_mode == "Aâ€“Z alphabet" else "basic"
+    media_mode = "alphabet" if detection_mode == "A–Z alphabet" else "basic"
 
     with st.container(border=True):
         st.toggle("Start live camera", key="live_sign_camera")
@@ -560,10 +584,12 @@ def render_sign_language_tab(hands, detection_mode: str) -> None:
     detected = st.session_state.sign_label
     states = st.session_state.sign_states or {}
 
-    if detection_mode == "Aâ€“Z alphabet":
-        st.caption("Aâ€“Z mode uses simple static shapes. J and Z need motion; some letters look alike; Unknown = unclear.")
+    if detection_mode == "A–Z alphabet":
+        st.caption("A–Z mode uses simple static shapes. J and Z need motion; some letters look alike; Unknown = unclear.")
     else:
         st.caption("Basic signs: Hello / Thank You, Yes, No, I Love You, A, B, C. Open palm can mean Hello or Thank You here.")
+
+    render_camera_permission_probe()
 
     st.divider()
     st.subheader("Sentence Builder")
@@ -605,7 +631,7 @@ def rps_outcome(user_move: str, pc_move: str) -> str:
 
 
 def render_rps_tab(hands) -> None:
-    st.subheader("Rock-Paper-Scissors vs. PC â€” LIVE camera")
+    st.subheader("Rock-Paper-Scissors vs. PC — LIVE camera")
     st.write("Show Rock / Paper / Scissors live. Press **Play Round / Capture Move**.")
 
     left, right = st.columns(2)
@@ -615,7 +641,7 @@ def render_rps_tab(hands) -> None:
         st.markdown("### Your Live Camera")
         st.toggle("Start live camera", key="live_rps_camera")
         live_rps_camera(hands)
-        st.caption("Rock = fist â€¢ Paper = open palm â€¢ Scissors = peace sign")
+        st.caption("Rock = fist • Paper = open palm • Scissors = peace sign")
         st.markdown('</div>', unsafe_allow_html=True)
 
     with right:
@@ -629,7 +655,7 @@ def render_rps_tab(hands) -> None:
                 unsafe_allow_html=True,
             )
         else:
-            st.markdown("<div class='result-box' style='font-size:4rem;'>ðŸ¤–<br>Waiting</div>", unsafe_allow_html=True)
+            st.markdown("<div class='result-box' style='font-size:4rem;'>🤖<br>Waiting</div>", unsafe_allow_html=True)
             st.caption("PC chooses randomly after you press Play Round.")
         st.markdown('</div>', unsafe_allow_html=True)
 
@@ -674,14 +700,14 @@ def render_rps_tab(hands) -> None:
 def main() -> None:
     st.set_page_config(
         page_title="CBSE Class 12 AI Sign Language Practical",
-        page_icon="âœ‹",
+        page_icon="✋",
         layout="wide",
     )
     st.markdown(SIMPLE_CSS, unsafe_allow_html=True)
     init_state()
 
     st.title("CBSE Class 12 Computer Science / AI Practical")
-    st.caption("Subject Code 843 â€¢ Single-file Streamlit â€¢ LIVE camera â€¢ OpenCV + MediaPipe â€¢ No external model downloads")
+    st.caption("Subject Code 843 • Single-file Streamlit • LIVE camera • OpenCV + MediaPipe • No external model downloads")
     st.markdown(
         "**Project:** Sign Language Alphabet Recognition + Live Camera Rock-Paper-Scissors vs. Computer. "
         "Clean, lightweight, fast, rule-based for school laptops."
@@ -711,7 +737,7 @@ def main() -> None:
 
     st.divider()
     st.caption(
-        "CBSE practical demo â€¢ LIVE webcam (not take photo) â€¢ good lighting, one hand, plain background, hold still â€¢ "
+        "CBSE practical demo • LIVE webcam (not take photo) • good lighting, one hand, plain background, hold still • "
         "Rule-based MediaPipe landmarks; not a full ASL translator."
     )
 
