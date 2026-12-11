@@ -16,4 +16,11 @@ the Python version:
 `packages.txt` installs Linux libraries used by native computer-vision dependencies.
 The app does not directly import cv2; it uses MediaPipe landmark detection.
 
+## Camera access
+Open the app directly at its HTTPS URL (or use `localhost` during local
+development). Select **START** in the live camera component and choose
+**Allow** when the browser asks for camera access. The app requests video
+only, not audio. If access was previously blocked, change the site's camera
+permission in the browser settings and reload the app.
+
 This is a rule-based static-pose classroom demo, not a complete ISL/ASL translator.

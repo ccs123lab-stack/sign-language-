@@ -7,7 +7,7 @@ import streamlit as st
 st.set_page_config(
     page_title="HandTalk | Class XII AI Project",
     page_icon="🤟",
-    layout="centered",
+    layout="wide",
 )
 
 st.title("🤟 HandTalk")
@@ -149,7 +149,16 @@ class HandTalkProcessor(VideoProcessorBase):
 # ------------------------------ Main app ------------------------------------
 try:
     st.subheader("Live camera detection")
-    st.write("Press START and allow camera permission in your browser.")
+    st.markdown(
+        "**To start:** Select **START** below. Your browser will then ask "
+        "for camera permission; choose **Allow**. This demo requests video "
+        "only, not audio."
+    )
+    st.caption(
+        "Camera access requires HTTPS (or localhost). If you previously "
+        "blocked access, open this site's browser permissions, allow the "
+        "camera, then reload the page."
+    )
 
     if webrtc_streamer is None:
         st.error("Streamlit-WebRTC could not be imported.")
