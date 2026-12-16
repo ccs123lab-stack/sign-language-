@@ -23,4 +23,19 @@ development). Select **START** in the live camera component and choose
 only, not audio. If access was previously blocked, change the site's camera
 permission in the browser settings and reload the app.
 
+For hosted deployments such as Codespaces, STUN alone may not establish a
+WebRTC connection through the browser's network. Configure a TURN relay by
+setting these environment variables before starting the app:
+
+```sh
+export WEBRTC_TURN_URLS="turn:your-turn-host:3478?transport=udp"
+export WEBRTC_TURN_USERNAME="your-turn-username"
+export WEBRTC_TURN_CREDENTIAL="your-turn-credential"
+.venv/bin/streamlit run app.py --server.address 0.0.0.0 --server.port 8501
+```
+
+`WEBRTC_TURN_URLS` may contain comma-separated `turn:`/`turns:` URLs. Obtain
+the relay URL and credentials from a TURN provider; do not commit credentials
+to the repository. If any TURN variable is set, all three are required.
+
 This is a rule-based static-pose classroom demo, not a complete ISL/ASL translator.

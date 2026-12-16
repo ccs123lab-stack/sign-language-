@@ -1,3 +1,4 @@
+import os
 import sys
 import threading
 import traceback
@@ -95,6 +96,34 @@ def classify_pose(hand):
     return "HAND DETECTED"
 
 
+def get_rtc_configuration():
+    """Build ICE settings, adding a TURN relay when credentials are configured."""
+    ice_servers = [{"urls": ["stun:stun.l.google.com:19302"]}]
+    turn_urls = [
+        url.strip()
+        for url in os.environ.get("WEBRTC_TURN_URLS", "").split(",")
+        if url.strip()
+    ]
+    turn_username = os.environ.get("WEBRTC_TURN_USERNAME", "")
+    turn_credential = os.environ.get("WEBRTC_TURN_CREDENTIAL", "")
+
+    if turn_urls or turn_username or turn_credential:
+        if not turn_urls or not turn_username or not turn_credential:
+            raise ValueError(
+                "Set WEBRTC_TURN_URLS, WEBRTC_TURN_USERNAME, and "
+                "WEBRTC_TURN_CREDENTIAL together."
+            )
+        ice_servers.append(
+            {
+                "urls": turn_urls,
+                "username": turn_username,
+                "credential": turn_credential,
+            }
+        )
+
+    return {"iceServers": ice_servers}
+
+
 class HandTalkProcessor(VideoProcessorBase):
     def __init__(self):
         self.hands_lock = threading.Lock()
@@ -159,6 +188,10 @@ try:
         "blocked access, open this site's browser permissions, allow the "
         "camera, then reload the page."
     )
+    st.caption(
+        "For hosted deployments, configure a TURN relay if the camera is "
+        "allowed but the video does not connect. See README.md for setup."
+    )
 
     if webrtc_streamer is None:
         st.error("Streamlit-WebRTC could not be imported.")
@@ -175,9 +208,7 @@ try:
                 key="handtalk-live",
                 video_processor_factory=HandTalkProcessor,
                 media_stream_constraints={"video": True, "audio": False},
-                rtc_configuration={
-                    "iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]
-                },
+                rtc_configuration=get_rtc_configuration(),
                 async_processing=True,
             )
         except Exception as exc:
@@ -221,7 +252,8 @@ try:
             "streamlit_webrtc_error": WEBRTC_IMPORT_ERROR or None,
             "opencv_error": CV2_IMPORT_ERROR or None,
             "pyarrow_error": PYARROW_IMPORT_ERROR or None,
-            "mode": __import__("os").environ.get("STREAMLIT_RUNTIME_ENV", ""),
+            "turn_configured": bool(os.environ.get("WEBRTC_TURN_URLS")),
+            "mode": os.environ.get("STREAMLIT_RUNTIME_ENV", ""),
         }
         try:
             import pyarrow
