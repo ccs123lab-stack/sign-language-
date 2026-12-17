@@ -77,23 +77,93 @@ def classify_pose(hand):
     little_up = p[20].y < p[18].y
 
     palm_width = abs(p[5].x - p[17].x) + 1e-6
-    thumb_out = abs(p[4].x - p[2].x) > 0.55 * palm_width
+    thumb_extended = (
+        (p[4].x - p[2].x) ** 2 + (p[4].y - p[2].y) ** 2
+    ) ** 0.5 > 0.55 * palm_width
 
     count = sum((index_up, middle_up, ring_up, little_up))
 
+    if (
+        middle_up
+        and ring_up
+        and little_up
+        and (p[4].x - p[8].x) ** 2 + (p[4].y - p[8].y) ** 2
+        < (0.35 * palm_width) ** 2
+    ):
+        return "OK SIGN"
+    if thumb_extended and index_up and little_up and not middle_up and not ring_up:
+        return "I LOVE YOU"
+    if thumb_extended and little_up and not index_up and not middle_up and not ring_up:
+        return "CALL ME"
+    if index_up and little_up and not middle_up and not ring_up:
+        return "ROCK SIGN"
+    if count == 0 and thumb_extended and p[4].y < p[3].y:
+        return "THUMBS UP"
+    if count == 0 and thumb_extended and p[4].y > p[3].y:
+        return "THUMBS DOWN"
     if count == 4:
-        return "OPEN PALM"
+        return "OPEN PALM" if thumb_extended else "FOUR FINGERS"
     if index_up and middle_up and not ring_up and not little_up:
         return "PEACE POSE"
     if index_up and not middle_up and not ring_up and not little_up:
         return "POINTING"
-    if count == 0 and thumb_out:
+    if count == 0 and thumb_extended:
         return "THUMB OUT"
     if count == 0:
         return "FIST"
     if count == 3:
         return "THREE FINGERS"
     return "HAND DETECTED"
+
+
+def classify_naruto_seal(hands):
+    """Recognize the two-hand Tiger seal; other seals need trained examples."""
+    if len(hands) != 2:
+        return None
+
+    def has_tiger_finger_shape(hand):
+        p = hand.landmark
+        return (
+            p[8].y < p[6].y
+            and p[12].y < p[10].y
+            and p[16].y >= p[14].y
+            and p[20].y >= p[18].y
+        )
+
+    if all(has_tiger_finger_shape(hand) for hand in hands):
+        return "NARUTO TIGER HAND SEAL"
+    return "TWO-HAND POSE DETECTED"
+
+
+def process_camera_image(image_bytes):
+    """Process one browser-captured image and return its annotated image and label."""
+    import numpy as np
+    from PIL import Image
+
+    source = Image.open(image_bytes).convert("RGB")
+    image = np.array(source)
+
+    if mp_hands is None or mp_draw is None:
+        return source, "MediaPipe unavailable"
+
+    with mp_hands.Hands(
+        static_image_mode=True,
+        max_num_hands=2,
+        model_complexity=0,
+        min_detection_confidence=0.55,
+    ) as hands:
+        result = hands.process(image)
+
+    if not result.multi_hand_landmarks:
+        return Image.fromarray(image), "No hand detected"
+
+    detected_hands = result.multi_hand_landmarks
+    label = classify_naruto_seal(detected_hands)
+    if label is None:
+        label = classify_pose(detected_hands[0])
+    for hand in detected_hands:
+        mp_draw.draw_landmarks(image, hand, mp_hands.HAND_CONNECTIONS)
+    return Image.fromarray(image), label
 
 
 def get_rtc_configuration():
@@ -129,7 +199,7 @@ class HandTalkProcessor(VideoProcessorBase):
         self.hands_lock = threading.Lock()
         self.detector = mp_hands.Hands(
             static_image_mode=False,
-            max_num_hands=1,
+            max_num_hands=2,
             model_complexity=0,
             min_detection_confidence=0.55,
             min_tracking_confidence=0.55,
@@ -145,16 +215,15 @@ class HandTalkProcessor(VideoProcessorBase):
         with self.hands_lock:
             result = self.detector.process(image)
 
-        if result.multi_hand_landmarks:
-            hand = result.multi_hand_landmarks[0]
-            label = classify_pose(hand)
+        detected_hands = result.multi_hand_landmarks or []
+        if detected_hands:
+            label = classify_naruto_seal(detected_hands)
+            if label is None:
+                label = classify_pose(detected_hands[0])
 
             try:
-                mp_draw.draw_landmarks(
-                    image,
-                    hand,
-                    mp_hands.HAND_CONNECTIONS,
-                )
+                for hand in detected_hands:
+                    mp_draw.draw_landmarks(image, hand, mp_hands.HAND_CONNECTIONS)
             except Exception as exc:
                 print(f"Could not draw landmarks: {exc}")
 
@@ -177,26 +246,15 @@ class HandTalkProcessor(VideoProcessorBase):
 
 # ------------------------------ Main app ------------------------------------
 try:
-    st.subheader("Live camera detection")
-    st.markdown(
-        "**To start:** Select **START** below. Your browser will then ask "
-        "for camera permission; choose **Allow**. This demo requests video "
-        "only, not audio."
-    )
+    st.subheader("Camera detection")
+    st.markdown("Choose live detection or capture a photo. Resize the preview as needed.")
     st.caption(
         "Camera access requires HTTPS (or localhost). If you previously "
         "blocked access, open this site's browser permissions, allow the "
         "camera, then reload the page."
     )
-    st.caption(
-        "For hosted deployments, configure a TURN relay if the camera is "
-        "allowed but the video does not connect. See README.md for setup."
-    )
 
-    if webrtc_streamer is None:
-        st.error("Streamlit-WebRTC could not be imported.")
-        st.code(WEBRTC_IMPORT_ERROR)
-    elif mp_hands is None or mp_draw is None:
+    if mp_hands is None or mp_draw is None:
         st.error("MediaPipe `solutions.hands` could not be loaded.")
         st.code(MP_IMPORT_ERROR or "No MediaPipe Hands module")
     elif PYARROW_IMPORT_ERROR:
@@ -204,34 +262,71 @@ try:
         st.code(PYARROW_IMPORT_ERROR)
     else:
         try:
-            webrtc_streamer(
-                key="handtalk-live",
-                video_processor_factory=HandTalkProcessor,
-                media_stream_constraints={"video": True, "audio": False},
-                rtc_configuration=get_rtc_configuration(),
-                async_processing=True,
+            camera_mode = st.radio(
+                "Camera mode",
+                ("Live camera", "Take photo"),
+                horizontal=True,
             )
+            preview_width = st.slider(
+                "Camera preview width",
+                min_value=320,
+                max_value=960,
+                value=560,
+                step=40,
+                help="Adjust the width of the camera and result preview.",
+            )
+            camera_column, _ = st.columns(
+                [preview_width, 1000 - preview_width],
+                gap="medium",
+            )
+            with camera_column:
+                if camera_mode == "Live camera":
+                    if webrtc_streamer is None:
+                        st.error("Streamlit-WebRTC could not be imported.")
+                        st.code(WEBRTC_IMPORT_ERROR)
+                    else:
+                        st.markdown(
+                            "Select **START** and allow camera access in your browser."
+                        )
+                        webrtc_streamer(
+                            key="handtalk-live",
+                            video_processor_factory=HandTalkProcessor,
+                            media_stream_constraints={"video": True, "audio": False},
+                            rtc_configuration=get_rtc_configuration(),
+                            async_processing=True,
+                        )
+                else:
+                    camera_image = st.camera_input("Capture hand pose")
+                    if camera_image is not None:
+                        annotated_image, label = process_camera_image(camera_image)
+                        st.image(annotated_image, use_container_width=True)
+                        st.success(f"Detected pose: **{label}**")
         except Exception as exc:
-            st.error(f"Camera component failed to start: {type(exc).__name__}: {exc}")
+            st.error(f"Camera mode failed: {type(exc).__name__}: {exc}")
             st.exception(exc)
             print(traceback.format_exc())
 
     with st.expander("Supported demonstration poses"):
         st.markdown(
             "- Open palm\n"
+            "- Four fingers\n"
             "- Peace pose\n"
             "- Pointing\n"
-            "- Thumb out\n"
+            "- Thumbs up / thumbs down\n"
+            "- OK sign\n"
+            "- Rock sign\n"
+            "- I love you / call me\n"
             "- Fist\n"
             "- Three fingers\n"
-            "- Hand detected (other poses)"
+            "- Naruto Tiger hand seal (both hands)\n"
+            "- Other two-hand pose"
         )
 
     with st.expander("How it works"):
         st.markdown(
-            "1. The browser streams camera frames through WebRTC.\n"
-            "2. MediaPipe detects hand landmarks.\n"
-            "3. Simple landmark-position rules estimate extended fingers.\n"
+            "1. Choose live camera or take-photo mode.\n"
+            "2. MediaPipe detects up to two hands and their landmarks.\n"
+            "3. Simple landmark-position rules estimate finger poses.\n"
             "4. A matching pose label is displayed with the hand landmarks."
         )
 
@@ -239,6 +334,8 @@ try:
         st.markdown(
             "- This uses rule-based pose recognition, not a trained model.\n"
             "- Lighting, camera angle and hand orientation affect results.\n"
+            "- The Naruto demo currently recognizes the Tiger seal only; other "
+            "two-hand poses are reported generically.\n"
             "- It does not translate complete signs, words or sentences.\n"
             "- The application does not intentionally save camera frames."
         )

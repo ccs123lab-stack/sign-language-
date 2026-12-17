@@ -16,16 +16,18 @@ the Python version:
 `packages.txt` installs Linux libraries used by native computer-vision dependencies.
 The app does not directly import cv2; it uses MediaPipe landmark detection.
 
-## Camera access
+## Camera modes
 Open the app directly at its HTTPS URL (or use `localhost` during local
-development). Select **START** in the live camera component and choose
-**Allow** when the browser asks for camera access. The app requests video
-only, not audio. If access was previously blocked, change the site's camera
-permission in the browser settings and reload the app.
+development). Choose **Live camera** to stream video, or **Take photo** to
+capture one image for detection. Allow camera access when the browser asks;
+live mode requests video only, not audio. Use the **Camera preview width**
+slider to resize the camera area. If access was previously blocked, change
+the site's camera permission in browser settings and reload the app.
 
-For hosted deployments such as Codespaces, STUN alone may not establish a
-WebRTC connection through the browser's network. Configure a TURN relay by
-setting these environment variables before starting the app:
+Live mode uses WebRTC. For hosted deployments such as Codespaces, STUN alone
+may not establish a connection through the browser's network. If live video
+does not connect, configure a TURN relay by setting these environment
+variables before starting the app:
 
 ```sh
 export WEBRTC_TURN_URLS="turn:your-turn-host:3478?transport=udp"
@@ -38,4 +40,6 @@ export WEBRTC_TURN_CREDENTIAL="your-turn-credential"
 the relay URL and credentials from a TURN provider; do not commit credentials
 to the repository. If any TURN variable is set, all three are required.
 
-This is a rule-based static-pose classroom demo, not a complete ISL/ASL translator.
+The app recognizes a small set of rule-based static poses and the Naruto Tiger
+hand seal when both hands match a simple finger pattern. Other two-hand seals
+are not individually recognized. This is not a complete ISL/ASL translator.
