@@ -206,10 +206,8 @@ class HandTalkProcessor(VideoProcessorBase):
         )
 
     def recv(self, frame):
-        # `av` is imported here so diagnostic rendering still works if absent.
         import numpy as np
 
-        # Use MediaPipe's own drawing utilities; no direct OpenCV import needed.
         image = frame.to_ndarray(format="rgb24")
 
         with self.hands_lock:
@@ -291,7 +289,15 @@ try:
                         webrtc_streamer(
                             key="handtalk-live",
                             video_processor_factory=HandTalkProcessor,
-                            media_stream_constraints={"video": True, "audio": False},
+                            media_stream_constraints={
+                                "video": {
+                                    "width": {"ideal": 640, "max": 960},
+                                    "height": {"ideal": 480, "max": 720},
+                                    "frameRate": {"ideal": 15, "max": 20},
+                                    "facingMode": {"ideal": "user"},
+                                },
+                                "audio": False,
+                            },
                             rtc_configuration=get_rtc_configuration(),
                             async_processing=True,
                         )
